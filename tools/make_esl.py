@@ -30,36 +30,59 @@ SHAPES = ["Square", "Landscape", "Portrait", "Canvas"]
 
 
 def _blanks():
-    """(shape, name, model, half width, depth, half height)"""
+    """(shape, model, the clean one of a pair?, half width, depth, half height), in form ID order"""
     sq = {1: (52, 52), 2: (34, 35), 3: (52, 52), 4: (43, 43), 5: (40, 40), 6: (52, 52), 7: (52, 52)}
     modern = {1: (52, 52), 2: (34, 35), 3: (52, 52), 4: (43, 43), 5: (40, 40), 6: (43, 43)}
     rect = {1: (84, 52), 2: (53, 35), 3: (79, 52), 4: (66, 43), 5: (63, 40), 6: (81, 52), 7: (80, 52)}
     tall = {1: (53, 65), 2: (45, 54), 3: (60, 72), 4: (53, 64), 5: (47, 58), 6: (58, 70), 7: (62, 74)}
-    size = lambda b: f"{b[0] * 2}x{b[1] * 2}"
     out = []
     for n, b in sq.items():
-        out.append((SQUARE, f"Square {size(b)}, Frame {n}", f"{MUSEUM}PictureFrame0{n}.nif", b[0], 4, b[1]))
+        out.append((SQUARE, f"{MUSEUM}PictureFrame0{n}.nif", False, b[0], 4, b[1]))
     for n, b in modern.items():
-        out.append((SQUARE, f"Square {size(b)}, Modern Frame {n}", f"{RUIN}PictureFrameModern0{n}.nif", b[0], 4, b[1]))
+        out.append((SQUARE, f"{RUIN}PictureFrameModern0{n}.nif", False, b[0], 4, b[1]))
     for n, b in sq.items():
-        out.append((SQUARE, f"Square {size(b)}, Frame {n} (Clean)", f"{MUSEUM}PictureFrame0{n}_Prewar.nif", b[0], 4, b[1]))
+        out.append((SQUARE, f"{MUSEUM}PictureFrame0{n}_Prewar.nif", True, b[0], 4, b[1]))
     for n, b in modern.items():
-        out.append((SQUARE, f"Square {size(b)}, Modern Frame {n} (Clean)", f"{HOUSE}PictureFrameModern0{n}_Prewar.nif", b[0], 4, b[1]))
+        out.append((SQUARE, f"{HOUSE}PictureFrameModern0{n}_Prewar.nif", True, b[0], 4, b[1]))
     for n, b in rect.items():
-        out.append((LANDSCAPE, f"Landscape {size(b)}, Frame {n}", f"{MUSEUM}PictureFrameRect0{n}.nif", b[0], 4, b[1]))
+        out.append((LANDSCAPE, f"{MUSEUM}PictureFrameRect0{n}.nif", False, b[0], 4, b[1]))
     for n, b in rect.items():
-        out.append((LANDSCAPE, f"Landscape {size(b)}, Frame {n} (Clean)", f"{MUSEUM}PictureFrameRect0{n}prewar.nif", b[0], 4, b[1]))
-    out.append((LANDSCAPE, "Landscape 160x98, Thin Frame 1", f"{MUSEUM}PictureAbstractRect01Framed01.nif", 80, 5, 49))
-    out.append((LANDSCAPE, "Landscape 160x96, Thin Frame 2", f"{MUSEUM}PictureAbstractRect01Framed02.nif", 80, 5, 48))
+        out.append((LANDSCAPE, f"{MUSEUM}PictureFrameRect0{n}prewar.nif", True, b[0], 4, b[1]))
+    out.append((LANDSCAPE, f"{MUSEUM}PictureAbstractRect01Framed01.nif", False, 80, 5, 49))
+    out.append((LANDSCAPE, f"{MUSEUM}PictureAbstractRect01Framed02.nif", False, 80, 5, 48))
     for n, b in tall.items():
-        out.append((PORTRAIT, f"Portrait {size(b)}, Frame {n}", f"{MUSEUM}PictureFramePortrait0{n}.nif", b[0], 4, b[1]))
-    out.append((CANVAS, "Landscape Canvas 158x94", f"{MUSEUM}PictureAbstractRect01.nif", 79, 5, 47))
-    out.append((CANVAS, "Square Canvas 94x94", f"{MUSEUM}PictureAbstractSquare01.nif", 47, 5, 47))
+        out.append((PORTRAIT, f"{MUSEUM}PictureFramePortrait0{n}.nif", False, b[0], 4, b[1]))
+    out.append((CANVAS, f"{MUSEUM}PictureAbstractRect01.nif", False, 79, 5, 47))
+    out.append((CANVAS, f"{MUSEUM}PictureAbstractSquare01.nif", False, 47, 5, 47))
+    return out
+
+
+def edid(model):
+    return model.split("\\")[-1][:-4].replace("_", "")
+
+
+def _menu(blanks):
+    """{form ID index: (name, place in its menu)}. In each shape: Frame 1 (Dirty), Frame 1 (Clean), Frame 2 (Dirty)...,
+    the biggest first; a frame the game has only one model of is just Frame 8."""
+    out = {}
+    for shape in range(4):
+        pairs = {}
+        for i, (s, model, clean, x, _, z) in enumerate(blanks):
+            if s == shape:
+                pairs.setdefault(edid(model).lower().removesuffix("prewar"), []).append((clean, i, x * z))
+        order = sorted(pairs.values(), key=lambda p: (len(p) == 1, -p[0][2]))  # (those with both first; sorted keeps ties as listed)
+        place = 0
+        for n, pair in enumerate(order, 1):
+            for clean, i, _ in sorted(pair):
+                name = f"Frame {n}" if shape != CANVAS else f"Canvas {n}"
+                out[i] = (name + (f" ({'Clean' if clean else 'Dirty'})" if len(pair) == 2 else ""), place)
+                place += 1
     return out
 
 
 BLANKS = _blanks()
-assert len(BLANKS) == 51
+MENU = _menu(BLANKS)
+assert len(BLANKS) == len(MENU) == 51
 
 u32 = lambda *v: struct.pack(f"<{len(v)}I", *v)
 
@@ -81,29 +104,25 @@ def group(sig, records):
     return b"GRUP" + struct.pack("<I", 24 + len(body)) + sig + struct.pack("<iHHI", 0, 0, 0, 0) + body
 
 
-def edid(model):
-    return model.split("\\")[-1][:-4].replace("_", "")
-
-
 def preview(half_width):
     return WIDE_PREVIEW if half_width > 60 else SMALL_PREVIEW
 
 
 def blank(i, b):
-    shape, name, model, x, y, z = b
+    _, model, _, x, y, z = b
     return record(b"ACTI", OWN | 0x800 + i, sub(b"EDID", zs("PictureThisBlank_" + edid(model)))
                   + sub(b"OBND", struct.pack("<6h", -x, -y, -z, x, 0, z))
-                  + sub(b"PTRN", u32(preview(x))) + sub(b"FULL", zs(name)) + sub(b"MODL", zs(model))
+                  + sub(b"PTRN", u32(preview(x))) + sub(b"FULL", zs(MENU[i][0])) + sub(b"MODL", zs(model))
                   + sub(b"ATTX", zs("Choose picture")) + sub(b"FNAM", struct.pack("<H", 0)))
 
 
 def recipe(i, b):
-    # as the vanilla paintings': its workbench keyword and sounds, 5 wood
-    return record(b"COBJ", OWN | 0x840 + i, sub(b"EDID", zs("workshop_co_PictureThis_" + edid(b[2])))
+    # as the vanilla paintings': its workbench keyword and sounds, 5 wood. INTV: how many, and its place in the menu (lowest first)
+    return record(b"COBJ", OWN | 0x840 + i, sub(b"EDID", zs("workshop_co_PictureThis_" + edid(b[1])))
                   + sub(b"YNAM", u32(0x000196B6)) + sub(b"ZNAM", u32(0x000196BD))
                   + sub(b"FVPA", u32(0x0001FAC2, 5)) + sub(b"DESC", zs(""))
                   + sub(b"CNAM", u32(OWN | 0x800 + i)) + sub(b"BNAM", u32(0x0008280B))
-                  + sub(b"FNAM", u32(OWN | 0x881 + b[0])) + sub(b"INTV", struct.pack("<HH", 1, 0)))
+                  + sub(b"FNAM", u32(OWN | 0x881 + b[0])) + sub(b"INTV", struct.pack("<HH", 1, MENU[i][1])))
 
 
 def menu(form_id, editor_id, name):
@@ -113,7 +132,7 @@ def menu(form_id, editor_id, name):
 
 
 def art(form_id, editor_id, keyword, b):
-    _, _, model, x, y, z = b
+    _, model, _, x, y, z = b
     return record(b"ARTO", form_id, sub(b"EDID", zs(editor_id)) + sub(b"OBND", struct.pack("<6h", -x, -y, -z, x, 0, z))
                   + sub(b"PTRN", u32(preview(x))) + sub(b"KSIZ", u32(1)) + sub(b"KWDA", u32(keyword))
                   + sub(b"MODL", zs(model)) + sub(b"DNAM", u32(0)))
