@@ -55,11 +55,15 @@ namespace pt
 
 	void Gallery::Update()
 	{
-		std::map<std::uint32_t, Hung> hung;
 		{
 			std::scoped_lock lock(_lock);
-			hung = _hung;
+			if (_seen != _edits) {
+				_seen = _edits;
+				_now = _hung;
+			}
 		}
+		const auto& hung = _now;
+		const auto  time = ::GetTickCount64();
 		std::vector<std::uint32_t> gone;
 		auto*                      player = RE::PlayerCharacter::GetSingleton();
 		for (const auto& [id, h] : hung) {
@@ -89,6 +93,9 @@ namespace pt
 				live = _live.end();
 			}
 			if (live == _live.end()) {
+				if (time < _fullUntil) {
+					continue;
+				}
 				auto found = canvas::Find(ref);
 				if (!found) {
 					continue;
@@ -100,7 +107,8 @@ namespace pt
 			}
 			auto& l = live->second;
 			if (l.slot < 0) {
-				_live.erase(live);  // every slot in use: tried again next time round
+				_live.erase(live);  // every slot in use: tried again in a while
+				_fullUntil = time + 2000;
 				continue;
 			}
 			if (l.found.root.get() != ref->Get3D()) {
@@ -131,6 +139,7 @@ namespace pt
 				_where.erase(id);
 				_hung.erase(id);
 			}
+			++_edits;
 		}
 	}
 
@@ -149,6 +158,7 @@ namespace pt
 			}
 			it->second.picture = a_picture;
 			it->second.base = BaseOf(ref);
+			++_edits;
 			_told.erase(a_picture);
 		}
 		if (auto it = _live.find(a_ref); it != _live.end()) {
@@ -167,6 +177,7 @@ namespace pt
 			}
 			it->second.fit = a_fit.value_or(it->second.fit);
 			it->second.turn = static_cast<std::uint8_t>((it->second.turn + a_turnBy) & 3);
+			++_edits;
 		}
 		if (auto it = _live.find(a_ref); it != _live.end()) {
 			Drop(it);
@@ -179,6 +190,7 @@ namespace pt
 		{
 			std::scoped_lock lock(_lock);
 			_hung.erase(a_ref);
+			++_edits;
 		}
 		Update();
 	}
@@ -229,7 +241,7 @@ namespace pt
 		}
 		if (free < 0) {
 			if (_told.insert(a_hung.picture).second) {
-				Tell(F("message.full", { { "picture", NameOf(a_hung.picture) } }));
+				Tell(F("message.full", { { "picture", NameOf(a_hung.picture) }, { "most", std::to_string(canvas::kSlots) } }));
 			}
 			return -1;
 		}
@@ -239,6 +251,7 @@ namespace pt
 		s.srgb = a_found.srgb;
 		s.users = 1;
 		s.made = ++_made;
+		_busy = true;
 		_jobs.push_back([this, free, made = s.made, hung = a_hung, shape = a_found.shape, size = Settings::Get().maxSize]() {
 			bake::Texture tex;
 			std::string   error;
@@ -274,6 +287,7 @@ namespace pt
 			s.users = 0;
 			s.state = State::kLeaving;
 			s.since = _frame;
+			_busy = true;
 		}
 		a_live.slot = -1;
 	}
@@ -330,6 +344,7 @@ namespace pt
 		}
 		std::scoped_lock lock(_lock);
 		_hung = std::move(read);
+		++_edits;
 		_told.clear();
 		log::info("loaded {} pictures", _hung.size());
 	}
@@ -338,6 +353,7 @@ namespace pt
 	{
 		std::scoped_lock lock(_lock);
 		_hung.clear();
+		++_edits;
 		_told.clear();
 	}
 
@@ -458,9 +474,11 @@ namespace pt
 		++_frame;
 		std::erase_if(_old, [this](const auto& o) { return o.first + 8 < _frame; });
 
-		int uploads = 0;
-		for (int i = 0; i < canvas::kSlots; ++i) {
+		int  uploads = 0;
+		bool more = false;
+		for (int i = 0; _busy && i < canvas::kSlots; ++i) {
 			auto& s = _slots[i];
+			more |= s.state == State::kMaking || s.state == State::kMade || s.state == State::kLeaving;
 			if (s.state == State::kLeaving && s.since + 4 < _frame) {
 				const auto tex = canvas::SlotTexture(i);
 				if (s.patched && tex && tex->rendererTexture == s.patched &&
@@ -513,6 +531,8 @@ namespace pt
 				s.state = State::kShown;
 			}
 		}
+
+		_busy = more;
 
 		int minis = 0;
 		for (auto& [picture, t] : _thumbs) {

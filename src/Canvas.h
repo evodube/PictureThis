@@ -48,7 +48,7 @@ namespace pt::canvas
 	[[nodiscard]] bool Intact(const Binding& a_binding, RE::TESObjectREFR* a_ref);  // still showing what we put there
 
 	// ---- the placeholder textures (Textures\PictureThis\slot000.dds ...)
-	inline constexpr int kSlots = 256;
+	inline constexpr int kSlots = 1000;  // as many as tools/make_slots.py writes
 	void                                       LoadSlots();  // main thread, a save just loaded: blocking loads are fine
 	[[nodiscard]] RE::NiPointer<RE::NiTexture> SlotTexture(int a_slot);
 	[[nodiscard]] bool                         IsPlaceholder(RE::NiTexture* a_texture);

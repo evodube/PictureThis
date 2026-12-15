@@ -108,6 +108,11 @@ namespace pt
 		std::array<Slot, canvas::kSlots>                   _slots;
 		std::uint32_t                                      _made{ 0 };
 		std::uint64_t                                      _frame{ 0 };
+		bool                                               _busy{ false };     // a slot is being made or let go of: the render thread looks them over
+		std::uint32_t                                      _edits{ 1 };        // counts every change to _hung
+		std::uint32_t                                      _seen{ 0 };         // the game's thread only: the _edits that _now is from
+		std::map<std::uint32_t, Hung>                      _now;               // the game's thread only: _hung, as it goes through it
+		std::uint64_t                                      _fullUntil{ 0 };    // the game's thread only: no slot free, not asked again before this
 		std::condition_variable                            _wake, _wakeThumbs;
 		std::deque<std::function<void()>>                  _jobs;
 		std::shared_ptr<const std::vector<files::Picture>> _pictures;

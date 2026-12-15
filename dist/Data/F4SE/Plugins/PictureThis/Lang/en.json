@@ -27,7 +27,7 @@
   "message.aim": "Picture This: look at a painting first",
   "message.menu": "Picture This needs F4SE Menu Framework to show its window",
   "message.missing": "Picture This: can't read {picture}",
-  "message.full": "Picture This: too many different pictures around you (256 at once). {picture} isn't shown",
+  "message.full": "Picture This: too many different pictures around you ({most} at once). {picture} isn't shown",
   "settings.page": "Settings",
   "settings.key": "Choose a picture",
   "settings.key.press": "press a key...",

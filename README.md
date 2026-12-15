@@ -16,7 +16,7 @@ Needs F4SE, Address Library and F4SE Menu Framework. One DLL for OG (1.10.163), 
 
 The game's paintings are a frame and an empty canvas with a material of its own. The plugin finds that canvas, measures its
 shape and how its texture runs (`src/Canvas.cpp`), gives that one painting its own copy of the material, and points it at
-one of 256 placeholder textures that the finished picture has been put in. Pictures are read with WIC, cropped, resized and
+one of 1000 placeholder textures that the finished picture has been put in. Pictures are read with WIC, cropped, resized and
 compressed to BC1 on a thread of their own (`src/Files.cpp`, `src/Bake.cpp`), and cached in
 `Documents\My Games\Fallout4\PictureThis\Cache`.
 
