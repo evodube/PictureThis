@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Writes PictureThis.esl: the 51 blank paintings and canvases, and their build menu.
+
+    python tools/make_esl.py [out.esl]
+
+Form IDs (src/Forms.h expects the lists and keywords; never renumber a blank, they're in people's saves):
+    xx000800+  ACTI PictureThisBlank_<model>      the blanks, in BLANKS' order (activate: "Choose picture")
+    xx000840+  COBJ workshop_co_PictureThis_...   their recipes, the same order
+    xx000880   KYWD PictureThisMenu               Decorations > Picture This
+    xx000881-4 KYWD PictureThisMenu<shape>        its Square, Landscape, Portrait and Canvas
+    xx000885   FLST PictureThisMenuList           [880, 881, 882, 883, 884]: the plugin puts it in the Decorations menu
+                                                  (no list of the game's is overridden here)
+    xx000886+  ARTO the menus' pictures
+
+Every model is Fallout4.esm's own, with no material swap: the game's paintings are a frame and an empty canvas that a
+swap puts the picture on, so without one they're blank. Bounds and preview framing are the vanilla records' own.
+"""
+
+import struct
+import sys
+
+RECORD_VERSION = 131
+FLAG_MASTER, FLAG_LIGHT = 0x1, 0x200
+OWN = 0x01000000  # (one master)
+MUSEUM, HOUSE, RUIN = "SetDressing\\ConcMuseum\\", "SetDressing\\PlayerHouse\\", "SetDressing\\PlayerHouse_Ruin\\"
+SMALL_PREVIEW, WIDE_PREVIEW = 0x00097648, 0x00097649  # TRNS of the vanilla build menu's paintings
+
+SQUARE, LANDSCAPE, PORTRAIT, CANVAS = range(4)
+SHAPES = ["Square", "Landscape", "Portrait", "Canvas"]
+
+
+def _blanks():
+    """(shape, name, model, half width, depth, half height)"""
+    sq = {1: (52, 52), 2: (34, 35), 3: (52, 52), 4: (43, 43), 5: (40, 40), 6: (52, 52), 7: (52, 52)}
+    modern = {1: (52, 52), 2: (34, 35), 3: (52, 52), 4: (43, 43), 5: (40, 40), 6: (43, 43)}
+    rect = {1: (84, 52), 2: (53, 35), 3: (79, 52), 4: (66, 43), 5: (63, 40), 6: (81, 52), 7: (80, 52)}
+    tall = {1: (53, 65), 2: (45, 54), 3: (60, 72), 4: (53, 64), 5: (47, 58), 6: (58, 70), 7: (62, 74)}
+    size = lambda b: f"{b[0] * 2}x{b[1] * 2}"
+    out = []
+    for n, b in sq.items():
+        out.append((SQUARE, f"Square {size(b)}, Frame {n}", f"{MUSEUM}PictureFrame0{n}.nif", b[0], 4, b[1]))
+    for n, b in modern.items():
+        out.append((SQUARE, f"Square {size(b)}, Modern Frame {n}", f"{RUIN}PictureFrameModern0{n}.nif", b[0], 4, b[1]))
+    for n, b in sq.items():
+        out.append((SQUARE, f"Square {size(b)}, Frame {n} (Clean)", f"{MUSEUM}PictureFrame0{n}_Prewar.nif", b[0], 4, b[1]))
+    for n, b in modern.items():
+        out.append((SQUARE, f"Square {size(b)}, Modern Frame {n} (Clean)", f"{HOUSE}PictureFrameModern0{n}_Prewar.nif", b[0], 4, b[1]))
+    for n, b in rect.items():
+        out.append((LANDSCAPE, f"Landscape {size(b)}, Frame {n}", f"{MUSEUM}PictureFrameRect0{n}.nif", b[0], 4, b[1]))
+    for n, b in rect.items():
+        out.append((LANDSCAPE, f"Landscape {size(b)}, Frame {n} (Clean)", f"{MUSEUM}PictureFrameRect0{n}prewar.nif", b[0], 4, b[1]))
+    out.append((LANDSCAPE, "Landscape 160x98, Thin Frame 1", f"{MUSEUM}PictureAbstractRect01Framed01.nif", 80, 5, 49))
+    out.append((LANDSCAPE, "Landscape 160x96, Thin Frame 2", f"{MUSEUM}PictureAbstractRect01Framed02.nif", 80, 5, 48))
+    for n, b in tall.items():
+        out.append((PORTRAIT, f"Portrait {size(b)}, Frame {n}", f"{MUSEUM}PictureFramePortrait0{n}.nif", b[0], 4, b[1]))
+    out.append((CANVAS, "Landscape Canvas 158x94", f"{MUSEUM}PictureAbstractRect01.nif", 79, 5, 47))
+    out.append((CANVAS, "Square Canvas 94x94", f"{MUSEUM}PictureAbstractSquare01.nif", 47, 5, 47))
+    return out
+
+
+BLANKS = _blanks()
+assert len(BLANKS) == 51
+
+u32 = lambda *v: struct.pack(f"<{len(v)}I", *v)
+
+
+def sub(sig, data):
+    return sig + struct.pack("<H", len(data)) + data
+
+
+def zs(text):
+    return text.encode("cp1252") + b"\0"
+
+
+def record(sig, form_id, body, flags=0):
+    return sig + struct.pack("<IIIIHH", len(body), flags, form_id, 0, RECORD_VERSION, 0) + body
+
+
+def group(sig, records):
+    body = b"".join(records)
+    return b"GRUP" + struct.pack("<I", 24 + len(body)) + sig + struct.pack("<iHHI", 0, 0, 0, 0) + body
+
+
+def edid(model):
+    return model.split("\\")[-1][:-4].replace("_", "")
+
+
+def preview(half_width):
+    return WIDE_PREVIEW if half_width > 60 else SMALL_PREVIEW
+
+
+def blank(i, b):
+    shape, name, model, x, y, z = b
+    return record(b"ACTI", OWN | 0x800 + i, sub(b"EDID", zs("PictureThisBlank_" + edid(model)))
+                  + sub(b"OBND", struct.pack("<6h", -x, -y, -z, x, 0, z))
+                  + sub(b"PTRN", u32(preview(x))) + sub(b"FULL", zs(name)) + sub(b"MODL", zs(model))
+                  + sub(b"ATTX", zs("Choose picture")) + sub(b"FNAM", struct.pack("<H", 0)))
+
+
+def recipe(i, b):
+    # as the vanilla paintings': its workbench keyword and sounds, 5 wood
+    return record(b"COBJ", OWN | 0x840 + i, sub(b"EDID", zs("workshop_co_PictureThis_" + edid(b[2])))
+                  + sub(b"YNAM", u32(0x000196B6)) + sub(b"ZNAM", u32(0x000196BD))
+                  + sub(b"FVPA", u32(0x0001FAC2, 5)) + sub(b"DESC", zs(""))
+                  + sub(b"CNAM", u32(OWN | 0x800 + i)) + sub(b"BNAM", u32(0x0008280B))
+                  + sub(b"FNAM", u32(OWN | 0x881 + b[0])) + sub(b"INTV", struct.pack("<HH", 1, 0)))
+
+
+def menu(form_id, editor_id, name):
+    # type 9: a recipe filter, as the game's own build menu keywords
+    return record(b"KYWD", form_id, sub(b"EDID", zs(editor_id)) + sub(b"CNAM", bytes.fromhex("ffffff00"))
+                  + sub(b"TNAM", u32(9)) + sub(b"FULL", zs(name)))
+
+
+def art(form_id, editor_id, keyword, b):
+    _, _, model, x, y, z = b
+    return record(b"ARTO", form_id, sub(b"EDID", zs(editor_id)) + sub(b"OBND", struct.pack("<6h", -x, -y, -z, x, 0, z))
+                  + sub(b"PTRN", u32(preview(x))) + sub(b"KSIZ", u32(1)) + sub(b"KWDA", u32(keyword))
+                  + sub(b"MODL", zs(model)) + sub(b"DNAM", u32(0)))
+
+
+def build():
+    first = [next(b for b in BLANKS if b[0] == s) for s in range(4)]
+    keywords = [menu(OWN | 0x880, "PictureThisMenu", "Picture This")]
+    arts = [art(OWN | 0x886, "PictureThisMenuArt", OWN | 0x880, first[LANDSCAPE])]
+    for s, shape in enumerate(SHAPES):
+        keywords.append(menu(OWN | 0x881 + s, "PictureThisMenu" + shape, shape))
+        arts.append(art(OWN | 0x887 + s, f"PictureThisMenu{shape}Art", OWN | 0x881 + s, first[s]))
+    lists = [record(b"FLST", OWN | 0x885, sub(b"EDID", zs("PictureThisMenuList"))
+                    + b"".join(sub(b"LNAM", u32(OWN | 0x880 + i)) for i in range(5)))]
+    groups = [(b"KYWD", keywords), (b"ACTI", [blank(i, b) for i, b in enumerate(BLANKS)]), (b"FLST", lists),
+              (b"ARTO", arts), (b"COBJ", [recipe(i, b) for i, b in enumerate(BLANKS)])]
+    count = sum(len(r) for _, r in groups) + len(groups)
+    header = record(b"TES4", 0, sub(b"HEDR", struct.pack("<fiI", 1.0, count, 0x890)) + sub(b"CNAM", zs("evodube"))
+                    + sub(b"SNAM", zs("Picture This: put your own pictures on paintings in your settlements"))
+                    + sub(b"MAST", zs("Fallout4.esm")) + sub(b"DATA", bytes(8)), FLAG_MASTER | FLAG_LIGHT)
+    return header + b"".join(group(s, r) for s, r in groups)
+
+
+if __name__ == "__main__":
+    out = sys.argv[1] if len(sys.argv) > 1 else "PictureThis.esl"
+    data = build()
+    with open(out, "wb") as f:
+        f.write(data)
+    print(f"wrote {out}: {len(BLANKS)} blanks, {len(data)} bytes")

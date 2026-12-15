@@ -1,0 +1,120 @@
+#pragma once
+
+#include "Bake.h"
+#include "Canvas.h"
+#include "Files.h"
+
+// Which painting has which picture: kept with the save, and put back on each painting whenever it's loaded.
+//
+// Threads: the game's (Update and everything that touches a painting), the render thread (OnPresent: textures), and two
+// of our own (one makes the canvases' textures, one the window's thumbnails). _lock guards what they share, and is never
+// held while calling into the game.
+namespace pt
+{
+	struct Hung
+	{
+		std::wstring picture;
+		bake::Fit    fit{ bake::Fit::kFill };
+		std::uint8_t turn{ 0 };   // quarter turns clockwise
+		std::uint32_t base{ 0 };  // the painting's base form: another object that later gets its ID isn't given its picture
+	};
+
+	class Gallery
+	{
+	public:
+		static Gallery& Get();
+
+		// ---- the game's thread
+		void Update();    // a few times a second
+		void Hang(std::uint32_t a_ref, const std::wstring& a_picture);
+		void Change(std::uint32_t a_ref, std::optional<bake::Fit> a_fit, int a_turnBy);
+		void TakeDown(std::uint32_t a_ref);
+		void Remake();    // the size setting changed
+		void Forget();    // a load's coming: every painting back as it was
+
+		// ---- the save
+		void Save(const F4SE::SerializationInterface* a_intfc);
+		void Load(const F4SE::SerializationInterface* a_intfc);
+		void Revert();
+
+		// ---- the window (render thread)
+		[[nodiscard]] std::optional<Hung>                                On(std::uint32_t a_ref);
+		[[nodiscard]] std::shared_ptr<const std::vector<files::Picture>> Pictures();  // null while they're being looked for
+		void                                                             Refresh();
+		struct Thumb
+		{
+			void* view{ nullptr };  // null: not there yet
+			int   w{ 0 }, h{ 0 };
+			bool  failed{ false };
+		};
+		[[nodiscard]] Thumb Thumbnail(const std::wstring& a_picture);
+
+		// ---- the render thread, each frame
+		void OnPresent(ID3D11Device* a_device);
+
+	private:
+		enum class State
+		{
+			kFree,
+			kMaking,  // our thread's on it
+			kMade,    // pixels ready: the render thread makes the texture
+			kShown,   // in the placeholder: a painting can have it
+			kFailed,
+			kLeaving  // nobody's: the render thread takes it out
+		};
+
+		struct Slot
+		{
+			State                            state{ State::kFree };
+			std::string                      key;
+			bool                             srgb{ false };
+			int                              users{ 0 };
+			std::uint32_t                    made{ 0 };   // which use of the slot this is (a late result for an old one is dropped)
+			std::uint64_t                    since{ 0 };  // the frame it began leaving
+			bake::Texture                    pixels;
+			ComPtr<ID3D11ShaderResourceView> view;
+			RE::BSGraphics::Texture*         patched{ nullptr };
+			ID3D11ShaderResourceView*        before{ nullptr };
+		};
+
+		struct Live
+		{
+			canvas::Binding binding;
+			int             slot{ -1 };
+			std::string     key;     // what the slot was asked for
+			canvas::Found   found;   // measured, waiting for its texture
+			bool            seen{ false };
+		};
+
+		struct Mini
+		{
+			ComPtr<ID3D11ShaderResourceView> view;
+			bake::Image                      pixels;
+			int                              w{ 0 }, h{ 0 };
+			bool                             asked{ false }, failed{ false };
+			std::uint64_t                    used{ 0 };
+		};
+
+		int  Take(const std::string& a_key, const Hung& a_hung, const canvas::Found& a_found);  // a slot, or -1
+		void Give(Live& a_live);
+		void Drop(std::map<std::uint32_t, Live>::iterator a_it);
+		void Work();
+		void WorkThumbs();
+		void Start();
+
+		std::mutex                                         _lock;
+		std::map<std::uint32_t, Hung>                      _hung;
+		std::map<std::uint32_t, Live>                      _live;  // the game's thread only
+		std::array<Slot, canvas::kSlots>                   _slots;
+		std::uint32_t                                      _made{ 0 };
+		std::uint64_t                                      _frame{ 0 };
+		std::condition_variable                            _wake, _wakeThumbs;
+		std::deque<std::function<void()>>                  _jobs;
+		std::shared_ptr<const std::vector<files::Picture>> _pictures;
+		std::map<std::wstring, Mini>                       _thumbs;
+		std::deque<std::wstring>                           _wanted;  // thumbnails, the newest asked for first
+		std::vector<std::pair<std::uint64_t, ComPtr<ID3D11ShaderResourceView>>> _old;  // let go of a few frames later
+		std::set<std::wstring>                             _told;  // pictures already reported as unreadable
+		std::map<std::uint32_t, RE::NiPoint3>              _where;  // the game's thread only: paintings loaded this session
+	};
+}

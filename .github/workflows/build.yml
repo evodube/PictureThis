@@ -1,0 +1,76 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pictures, translations and the plugin file
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Wno-unused-function -Ithird_party tests/bake_test.cpp src/Bake.cpp src/LangFile.cpp -o bake_test
+          ./bake_test
+          python3 tools/make_lang.py --check
+          python3 tools/make_esl.py PictureThis.esl
+          python3 tests/check_esl.py PictureThis.esl
+
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+          actions-cache-folder: .xmake-cache
+
+      - name: Cache xmake packages
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/.xmake/packages
+          key: xmake-pkgs-${{ runner.os }}-${{ hashFiles('xmake.lua', 'lib/commonlibf4/xmake.lua', 'lib/commonlibf4/lib/commonlib-shared/xmake.lua') }}
+          restore-keys: xmake-pkgs-${{ runner.os }}-
+
+      - name: Configure
+        run: xmake f -m releasedbg -y
+
+      - name: Build
+        run: xmake build -y PictureThis
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item -Recurse dist/Data stage/Data
+          python tools/make_esl.py stage/Data/PictureThis.esl
+          if ($LASTEXITCODE -ne 0) { throw "make_esl failed" }
+          python tools/make_slots.py stage/Data/Textures/PictureThis
+          if ($LASTEXITCODE -ne 0) { throw "make_slots failed" }
+          Copy-Item build/out/F4SE/Plugins/PictureThis.dll stage/Data/F4SE/Plugins/
+          Copy-Item build/out/F4SE/Plugins/PictureThis.pdb stage/Data/F4SE/Plugins/ -ErrorAction SilentlyContinue
+          Copy-Item LICENSE stage/Data/F4SE/Plugins/PictureThis/LICENSE.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PictureThis
+          path: stage/
+
+      - name: Zip for release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: Compress-Archive -Path stage/Data -DestinationPath "PictureThis-${{ github.ref_name }}.zip"
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: PictureThis-${{ github.ref_name }}.zip
+          prerelease: ${{ contains(github.ref_name, '-') }}

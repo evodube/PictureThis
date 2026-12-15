@@ -1,0 +1,25 @@
+#pragma once
+
+#include "Bake.h"
+
+// The pictures' folder, and reading a picture. All of it off the game's threads.
+namespace pt::files
+{
+	struct Picture
+	{
+		std::wstring path;    // inside the pictures' folder: "Pin-ups\beach.jpg" (what a save remembers)
+		std::string  name;    // "beach"
+		std::string  folder;  // "Pin-ups" ("" = not in one)
+	};
+
+	[[nodiscard]] std::vector<Picture> List();
+
+	// a_most: no need for more pixels than this along the long side. False with a_error if it can't be read.
+	[[nodiscard]] bool Decode(const std::filesystem::path& a_path, int a_most, bake::Image& a_out, std::string& a_error);
+
+	// The finished texture for a picture on a canvas: from the cache, or made (and cached)
+	[[nodiscard]] bool Make(const std::wstring& a_picture, float a_aspect, bake::Fit a_fit, int a_turn, bool a_sideways, int a_size,
+		bake::Texture& a_out, std::string& a_error);
+
+	void TrimCache();  // the oldest go once it's past half a gigabyte
+}

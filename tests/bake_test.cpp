@@ -1,0 +1,97 @@
+#include "../src/Bake.h"
+#include "../src/LangFile.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+using namespace pt;
+
+static int g_failed = 0;
+#define CHECK(x) do { if (!(x)) { std::printf("FAILED line %d: %s\n", __LINE__, #x); ++g_failed; } } while (0)
+
+// four colours: top left red, top right green, bottom left blue, bottom right white
+static bake::Image Corners(int w, int h)
+{
+	bake::Image i{ w, h, std::vector<std::uint8_t>(static_cast<std::size_t>(w) * h * 4) };
+	for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+		const bool r = x >= w / 2, b = y >= h / 2;
+		auto* p = &i.px[(y * w + x) * 4];
+		p[0] = (!r && !b) || (r && b) ? 255 : 0;
+		p[1] = r ? 255 : 0;
+		p[2] = b ? 255 : 0;
+		p[3] = 255;
+	}
+	return i;
+}
+static char At(const bake::Image& i, int x, int y)
+{
+	const auto* p = &i.px[(y * i.w + x) * 4];
+	const int k = (p[0] > 127) | (p[1] > 127) << 1 | (p[2] > 127) << 2;
+	return k == 1 ? 'r' : k == 2 ? 'g' : k == 4 ? 'b' : k == 7 ? 'w' : '?';
+}
+static std::string Look(const bake::Image& i)  // the corners, as they're read: top left, top right, bottom left, bottom right
+{
+	const int x = i.w / 8, y = i.h / 8;
+	return { At(i, x, y), At(i, i.w - 1 - x, y), At(i, x, i.h - 1 - y), At(i, i.w - 1 - x, i.h - 1 - y) };
+}
+
+int main()
+{
+	using bake::Fit;
+	const auto src = Corners(64, 32);
+	CHECK(Look(src) == "rgbw");
+	const auto one = bake::Turn(src, 1);  // clockwise: the bottom left corner comes to the top left
+	CHECK(one.w == 32 && one.h == 64 && Look(one) == "brwg");
+	CHECK(Look(bake::Turn(src, 2)) == "wbgr");
+	CHECK(Look(bake::Turn(src, 3)) == "gwrb");
+	CHECK(Look(bake::Turn(src, -1)) == "gwrb" && bake::Turn(src, 4).px == src.px);
+	CHECK(bake::Turn(bake::Turn(src, 1), 3).px == src.px);
+	CHECK(Look(bake::Transpose(src)) == "rbgw" && bake::Transpose(bake::Transpose(src)).px == src.px);
+
+	// sizes: the canvas's shape, multiples of 4, the limit kept, nothing blown up past the picture
+	for (float aspect : { 1.0f, 168.f / 104, 124.f / 148, 0.5f }) for (auto fit : { Fit::kFill, Fit::kWhole, Fit::kStretch })
+		for (auto [w, h] : { std::pair{ 4000, 3000 }, { 600, 900 }, { 1920, 1080 }, { 50, 50 } }) for (int lim : { 512, 2048 }) {
+			int cw = 0, ch = 0;
+			bake::CanvasSize(w, h, aspect, fit, lim, cw, ch);
+			CHECK(cw % 4 == 0 && ch % 4 == 0 && cw >= 4 && ch >= 4 && std::max(cw, ch) <= lim);
+			CHECK(std::abs(static_cast<float>(cw) / ch - aspect) < aspect * 0.12f);
+		}
+
+	// fill cuts the sides evenly, whole leaves canvas, stretch keeps all of it
+	CHECK(Look(bake::Place(Corners(400, 100), 100, 100, Fit::kFill)) == "rgbw");
+	const auto whole = bake::Place(Corners(400, 100), 100, 100, Fit::kWhole);
+	CHECK(whole.px[0] == 226 && whole.px[(50 * 100 + 10) * 4 + 3] == 255 && At(whole, 10, 40) == 'r' && At(whole, 90, 60) == 'w');
+	CHECK(Look(bake::Place(Corners(400, 100), 100, 100, Fit::kStretch)) == "rgbw");
+
+	// see-through parts show canvas
+	auto clear = Corners(8, 8);
+	for (std::size_t i = 3; i < clear.px.size(); i += 4) clear.px[i] = 0;
+	bake::Flatten(clear);
+	CHECK(clear.px[0] == 226 && clear.px[1] == 218 && clear.px[3] == 255);
+
+	// compressed: the right amount of data, and the cache gives it back
+	const auto tex = bake::Make(Corners(500, 333), 168.f / 104, Fit::kFill, 0, false, 256);
+	CHECK(tex.w == 256 && tex.mips == 9 && tex.data.size() == bake::DataSize(tex.w, tex.h, tex.mips));
+	bake::Texture back;
+	auto packed = bake::Pack(tex);
+	CHECK(bake::Unpack(packed, back) && back.data == tex.data && back.w == tex.w && back.h == tex.h);
+	packed.pop_back();
+	CHECK(!bake::Unpack(packed, back) && !bake::Unpack({}, back));
+	const auto side = bake::Make(Corners(500, 333), 168.f / 104, Fit::kFill, 0, true, 256);
+	CHECK(side.w == tex.h && side.h == tex.w);
+	(void)bake::Make(Corners(1, 1), 1.0f, Fit::kWhole, 1, false, 2048);
+
+	// translations
+	lang::Lines lines;
+	std::string err;
+	CHECK(lang::Parse("\xEF\xBB\xBF{\n \"a\": \"x \\\"y\\\"\\n\\u00e9\",\n \"b\": \"\"\n}", lines, err) && lines["a"] == "x \"y\"\n\xC3\xA9" && lines.contains("b"));
+	lines.clear();
+	CHECK(!lang::Parse("{\n\"a\": \"1\"\n\"b\": \"2\"}", lines, err) && err.starts_with("line 3") && lines["a"] == "1");
+	CHECK(!lang::Parse("", lines, err) && !lang::Parse("{\"a\":", lines, err) && !lang::Parse("{\"a\":\"\\u12", lines, err));
+	lines.clear();
+	CHECK(lang::Parse(std::string_view("\xFF\xFE{\0\"\0a\0\"\0:\0\"\0\xE9\0\"\0}\0", 20), lines, err) && lines["a"] == "\xC3\xA9");
+
+	std::puts(g_failed ? "FAILED" : "all passed");
+	return g_failed ? 1 : 0;
+}

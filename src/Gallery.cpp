@@ -1,0 +1,552 @@
+#include "Gallery.h"
+
+#include "Lang.h"
+#include "Settings.h"
+#include "Tasks.h"
+#include "Text.h"
+
+namespace pt
+{
+	namespace
+	{
+		constexpr std::uint32_t kRecord = 'HUNG';
+		constexpr int           kThumb = 192;
+		constexpr std::size_t   kMostThumbs = 400;
+
+		void Tell(std::string a_text)
+		{
+			log::info("{}", a_text);
+			tasks::Post([text = std::move(a_text)]() { RE::SendHUDMessage::ShowHUDMessage(text.c_str(), nullptr, false, false); });
+		}
+
+		RE::TESObjectREFR* RefOf(std::uint32_t a_id) { return RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id); }
+
+		std::uint32_t BaseOf(RE::TESObjectREFR* a_ref)
+		{
+			auto* base = a_ref->GetObjectReference();
+			return base ? base->GetFormID() : 0;
+		}
+
+		std::string NameOf(const std::wstring& a_picture) { return Narrow(std::filesystem::path(a_picture).filename().wstring()); }
+
+		std::string KeyOf(const Hung& a_hung, const canvas::Found& a_found)
+		{
+			return std::format("{}|{}|{}|{:.3f}|{}|{}", Narrow(LowerW(a_hung.picture)), static_cast<int>(a_hung.fit), a_hung.turn, a_found.shape.aspect,
+				a_found.shape.sideways ? 1 : 0, a_found.srgb ? 1 : 0);
+		}
+	}
+
+	Gallery& Gallery::Get()
+	{
+		static Gallery* gallery = new Gallery;  // (never torn down: its threads and the game's textures outlive exit's order)
+		return *gallery;
+	}
+
+	void Gallery::Start()
+	{
+		static std::once_flag once;
+		std::call_once(once, [this]() {
+			std::thread([this]() { Work(); }).detach();
+			std::thread([this]() { WorkThumbs(); }).detach();
+		});
+	}
+
+	// ------------------------------------------------------------ the game's thread
+
+	void Gallery::Update()
+	{
+		std::map<std::uint32_t, Hung> hung;
+		{
+			std::scoped_lock lock(_lock);
+			hung = _hung;
+		}
+		std::vector<std::uint32_t> gone;
+		auto*                      player = RE::PlayerCharacter::GetSingleton();
+		for (const auto& [id, h] : hung) {
+			auto* ref = RefOf(id);
+			auto  live = _live.find(id);
+			// scrapped, stored, or its ID given to something else (a painting in a place that isn't loaded has no ref here
+			// either: that one's kept)
+			// (one that was here a moment ago, you still by it, and isn't any more: scrapped too)
+			const auto was = _where.find(id);
+			if (ref ? ref->IsDeleted() || (h.base && BaseOf(ref) != h.base) :
+					  was != _where.end() && player && player->GetPosition().GetDistance(was->second) < 2500.0f) {
+				gone.push_back(id);
+				continue;
+			}
+			if (!ref || !ref->Get3D() || ref->IsDisabled()) {
+				if (live != _live.end()) {
+					Drop(live);
+				}
+				continue;
+			}
+			_where[id] = ref->GetPosition();
+			if (live != _live.end() && live->second.binding.bound) {
+				if (canvas::Intact(live->second.binding, ref)) {
+					continue;
+				}
+				Drop(live);  // loaded again, or moved in build mode: measured afresh
+				live = _live.end();
+			}
+			if (live == _live.end()) {
+				auto found = canvas::Find(ref);
+				if (!found) {
+					continue;
+				}
+				live = _live.emplace(id, Live{}).first;
+				live->second.found = std::move(*found);
+				live->second.key = KeyOf(h, live->second.found);
+				live->second.slot = Take(live->second.key, h, live->second.found);
+			}
+			auto& l = live->second;
+			if (l.slot < 0) {
+				_live.erase(live);  // every slot in use: tried again next time round
+				continue;
+			}
+			if (l.found.root.get() != ref->Get3D()) {
+				Drop(live);
+				continue;
+			}
+			State state;
+			{
+				std::scoped_lock lock(_lock);
+				state = _slots[l.slot].state;
+			}
+			if (state == State::kShown) {
+				canvas::Bind(l.binding, l.found, canvas::SlotTexture(l.slot).get());
+				if (!l.binding.bound) {
+					Drop(live);
+				}
+			}
+		}
+		for (auto it = _live.begin(); it != _live.end();) {
+			const auto here = it++;
+			if (!hung.contains(here->first) || std::ranges::find(gone, here->first) != gone.end()) {
+				Drop(here);
+			}
+		}
+		if (!gone.empty()) {
+			std::scoped_lock lock(_lock);
+			for (const auto id : gone) {
+				_where.erase(id);
+				_hung.erase(id);
+			}
+		}
+	}
+
+	void Gallery::Hang(std::uint32_t a_ref, const std::wstring& a_picture)
+	{
+		auto* ref = RefOf(a_ref);
+		if (!ref || !canvas::IsPainting(ref)) {
+			return;
+		}
+		log::info("{:08X}: '{}'", a_ref, Narrow(a_picture));
+		{
+			std::scoped_lock lock(_lock);
+			auto [it, fresh] = _hung.try_emplace(a_ref);
+			if (fresh) {
+				it->second.fit = static_cast<bake::Fit>(Settings::Get().fit);
+			}
+			it->second.picture = a_picture;
+			it->second.base = BaseOf(ref);
+			_told.erase(a_picture);
+		}
+		if (auto it = _live.find(a_ref); it != _live.end()) {
+			Drop(it);
+		}
+		Update();
+	}
+
+	void Gallery::Change(std::uint32_t a_ref, std::optional<bake::Fit> a_fit, int a_turnBy)
+	{
+		{
+			std::scoped_lock lock(_lock);
+			const auto       it = _hung.find(a_ref);
+			if (it == _hung.end()) {
+				return;
+			}
+			it->second.fit = a_fit.value_or(it->second.fit);
+			it->second.turn = static_cast<std::uint8_t>((it->second.turn + a_turnBy) & 3);
+		}
+		if (auto it = _live.find(a_ref); it != _live.end()) {
+			Drop(it);
+		}
+		Update();
+	}
+
+	void Gallery::TakeDown(std::uint32_t a_ref)
+	{
+		{
+			std::scoped_lock lock(_lock);
+			_hung.erase(a_ref);
+		}
+		Update();
+	}
+
+	void Gallery::Remake()
+	{
+		while (!_live.empty()) {
+			Drop(_live.begin());
+		}
+		{
+			std::scoped_lock lock(_lock);
+			for (auto& s : _slots) {
+				s.key.clear();  // (the old size isn't what anyone wants now)
+			}
+		}
+		Update();
+	}
+
+	void Gallery::Forget()
+	{
+		while (!_live.empty()) {
+			Drop(_live.begin());
+		}
+		_where.clear();
+	}
+
+	void Gallery::Drop(std::map<std::uint32_t, Live>::iterator a_it)
+	{
+		canvas::Unbind(a_it->second.binding);
+		Give(a_it->second);
+		_live.erase(a_it);
+	}
+
+	int Gallery::Take(const std::string& a_key, const Hung& a_hung, const canvas::Found& a_found)
+	{
+		Start();
+		std::scoped_lock lock(_lock);
+		int              free = -1;
+		for (int i = 0; i < canvas::kSlots; ++i) {
+			auto& s = _slots[i];
+			if (s.state != State::kFree && s.state != State::kLeaving && s.key == a_key) {
+				++s.users;  // the same picture on another painting of this shape
+				return i;
+			}
+			if (free < 0 && s.state == State::kFree) {
+				free = i;
+			}
+		}
+		if (free < 0) {
+			if (_told.insert(a_hung.picture).second) {
+				Tell(F("message.full", { { "picture", NameOf(a_hung.picture) } }));
+			}
+			return -1;
+		}
+		auto& s = _slots[free];
+		s.state = State::kMaking;
+		s.key = a_key;
+		s.srgb = a_found.srgb;
+		s.users = 1;
+		s.made = ++_made;
+		_jobs.push_back([this, free, made = s.made, hung = a_hung, shape = a_found.shape, size = Settings::Get().maxSize]() {
+			bake::Texture tex;
+			std::string   error;
+			const bool    ok = files::Make(hung.picture, shape.aspect, hung.fit, hung.turn, shape.sideways, size, tex, error);
+			bool          tell = false;
+			{
+				std::scoped_lock lock2(_lock);
+				auto&            slot = _slots[free];
+				if (slot.made != made || slot.state != State::kMaking) {
+					return;
+				}
+				slot.state = ok ? State::kMade : State::kFailed;
+				slot.pixels = std::move(tex);
+				tell = !ok && _told.insert(hung.picture).second;
+			}
+			if (tell) {
+				log::warn("'{}': {}", Narrow(hung.picture), error);
+				Tell(F("message.missing", { { "picture", NameOf(hung.picture) } }));
+			}
+		});
+		_wake.notify_one();
+		return free;
+	}
+
+	void Gallery::Give(Live& a_live)
+	{
+		if (a_live.slot < 0) {
+			return;
+		}
+		std::scoped_lock lock(_lock);
+		auto&            s = _slots[a_live.slot];
+		if (--s.users <= 0) {
+			s.users = 0;
+			s.state = State::kLeaving;
+			s.since = _frame;
+		}
+		a_live.slot = -1;
+	}
+
+	// ------------------------------------------------------------ the save
+
+	void Gallery::Save(const F4SE::SerializationInterface* a_intfc)
+	{
+		std::scoped_lock lock(_lock);
+		if (!a_intfc->OpenRecord(kRecord, 1)) {
+			return;
+		}
+		a_intfc->WriteRecordData(static_cast<std::uint32_t>(_hung.size()));
+		for (const auto& [id, h] : _hung) {
+			const auto name = Narrow(h.picture);
+			a_intfc->WriteRecordData(id);
+			a_intfc->WriteRecordData(h.base);
+			a_intfc->WriteRecordData(static_cast<std::uint8_t>(h.fit));
+			a_intfc->WriteRecordData(h.turn);
+			a_intfc->WriteRecordData(static_cast<std::uint16_t>(name.size()));
+			a_intfc->WriteRecordData(name.data(), static_cast<std::uint32_t>(name.size()));
+		}
+		log::info("saved {} pictures", _hung.size());
+	}
+
+	void Gallery::Load(const F4SE::SerializationInterface* a_intfc)
+	{
+		std::map<std::uint32_t, Hung> read;
+		std::uint32_t                 type = 0, version = 0, length = 0;
+		while (a_intfc->GetNextRecordInfo(type, version, length)) {
+			if (type != kRecord || version != 1) {
+				continue;
+			}
+			std::uint32_t count = 0;
+			a_intfc->ReadRecordData(count);
+			for (std::uint32_t i = 0; i < count; ++i) {
+				std::uint32_t id = 0, base = 0;
+				std::uint8_t  fit = 0, turn = 0;
+				std::uint16_t size = 0;
+				if (a_intfc->ReadRecordData(id) != sizeof(id) || a_intfc->ReadRecordData(base) != sizeof(base) || a_intfc->ReadRecordData(fit) != sizeof(fit) ||
+					a_intfc->ReadRecordData(turn) != sizeof(turn) || a_intfc->ReadRecordData(size) != sizeof(size)) {
+					break;
+				}
+				std::string name(size, '\0');
+				if (size && a_intfc->ReadRecordData(name.data(), size) != size) {
+					break;
+				}
+				const auto now = a_intfc->ResolveFormID(id);
+				const auto nowBase = a_intfc->ResolveFormID(base);
+				if (now && nowBase && !name.empty()) {
+					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), *nowBase };
+				}
+			}
+		}
+		std::scoped_lock lock(_lock);
+		_hung = std::move(read);
+		_told.clear();
+		log::info("loaded {} pictures", _hung.size());
+	}
+
+	void Gallery::Revert()
+	{
+		std::scoped_lock lock(_lock);
+		_hung.clear();
+		_told.clear();
+	}
+
+	// ------------------------------------------------------------ the window's
+
+	std::optional<Hung> Gallery::On(std::uint32_t a_ref)
+	{
+		std::scoped_lock lock(_lock);
+		const auto       it = _hung.find(a_ref);
+		return it != _hung.end() ? std::optional(it->second) : std::nullopt;
+	}
+
+	std::shared_ptr<const std::vector<files::Picture>> Gallery::Pictures()
+	{
+		std::scoped_lock lock(_lock);
+		return _pictures;
+	}
+
+	void Gallery::Refresh()
+	{
+		Start();
+		std::scoped_lock lock(_lock);
+		_pictures.reset();
+		for (auto it = _thumbs.begin(); it != _thumbs.end();) {
+			if (it->second.failed) {
+				it = _thumbs.erase(it);  // (maybe it can be read now)
+			} else {
+				++it;
+			}
+		}
+		_jobs.push_front([this]() {
+			auto             list = std::make_shared<const std::vector<files::Picture>>(files::List());
+			std::scoped_lock lock2(_lock);
+			_pictures = std::move(list);
+		});
+		_wake.notify_one();
+	}
+
+	Gallery::Thumb Gallery::Thumbnail(const std::wstring& a_picture)
+	{
+		std::scoped_lock lock(_lock);
+		auto&            t = _thumbs[a_picture];
+		t.used = _frame;
+		if (!t.asked) {
+			t.asked = true;
+			_wanted.push_front(a_picture);
+			_wakeThumbs.notify_one();
+		}
+		return { t.view.Get(), t.w, t.h, t.failed };
+	}
+
+	// ------------------------------------------------------------ our threads
+
+	void Gallery::Work()
+	{
+		(void)::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+		::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+		files::TrimCache();
+		for (;;) {
+			std::function<void()> job;
+			{
+				std::unique_lock lock(_lock);
+				_wake.wait(lock, [this] { return !_jobs.empty(); });
+				job = std::move(_jobs.front());
+				_jobs.pop_front();
+			}
+			try {
+				job();
+			} catch (const std::exception& e) {
+				log::error("making a picture: {}", e.what());
+			}
+		}
+	}
+
+	void Gallery::WorkThumbs()
+	{
+		(void)::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+		::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+		for (;;) {
+			std::wstring picture;
+			{
+				std::unique_lock lock(_lock);
+				_wakeThumbs.wait(lock, [this] { return !_wanted.empty(); });
+				picture = std::move(_wanted.front());
+				_wanted.pop_front();
+				// scrolled past before its turn came: asked for again if it's back in view
+				if (auto it = _thumbs.find(picture); it != _thumbs.end() && it->second.used + 120 < _frame) {
+					_thumbs.erase(it);
+					continue;
+				}
+			}
+			bake::Image img;
+			std::string error;
+			bool        ok = false;
+			try {
+				ok = files::Decode(Settings::Get().PicturesFolder() / picture, kThumb, img, error);
+			} catch (const std::exception& e) {
+				error = e.what();
+			}
+			if (!ok) {
+				log::warn("'{}': {}", Narrow(picture), error);
+			}
+			std::scoped_lock lock(_lock);
+			if (auto it = _thumbs.find(picture); it != _thumbs.end()) {
+				it->second.failed = !ok;
+				it->second.w = img.w;
+				it->second.h = img.h;
+				it->second.pixels = std::move(img);
+			}
+		}
+	}
+
+	// ------------------------------------------------------------ the render thread
+
+	void Gallery::OnPresent(ID3D11Device* a_device)
+	{
+		std::scoped_lock lock(_lock);
+		++_frame;
+		std::erase_if(_old, [this](const auto& o) { return o.first + 8 < _frame; });
+
+		int uploads = 0;
+		for (int i = 0; i < canvas::kSlots; ++i) {
+			auto& s = _slots[i];
+			if (s.state == State::kLeaving && s.since + 4 < _frame) {
+				const auto tex = canvas::SlotTexture(i);
+				if (s.patched && tex && tex->rendererTexture == s.patched &&
+					reinterpret_cast<ID3D11ShaderResourceView*>(s.patched->srView) == s.view.Get()) {
+					s.patched->srView = reinterpret_cast<REX::W32::ID3D11ShaderResourceView*>(s.before);
+					s.view->Release();  // (the reference the game had on it)
+				}
+				if (s.view) {
+					_old.emplace_back(_frame, s.view);
+				}
+				s = Slot{};
+			} else if (s.state == State::kMade && uploads < 2) {
+				const auto tex = canvas::SlotTexture(i);
+				if (!tex || !canvas::IsPlaceholder(tex.get())) {
+					continue;  // still loading (a texture that isn't our placeholder is never touched)
+				}
+				++uploads;
+				const auto&                         p = s.pixels;
+				D3D11_TEXTURE2D_DESC                desc{};
+				std::vector<D3D11_SUBRESOURCE_DATA> mips(static_cast<std::size_t>(p.mips));
+				const auto*                         at = p.data.data();
+				for (int m = 0, w = p.w, h = p.h; m < p.mips; ++m, w = std::max(1, w / 2), h = std::max(1, h / 2)) {
+					mips[m].pSysMem = at;
+					mips[m].SysMemPitch = static_cast<UINT>(std::max(1, (w + 3) / 4) * 8);
+					at += bake::DataSize(w, h, 1);
+				}
+				desc.Width = static_cast<UINT>(p.w);
+				desc.Height = static_cast<UINT>(p.h);
+				desc.MipLevels = static_cast<UINT>(p.mips);
+				desc.ArraySize = 1;
+				desc.Format = s.srgb ? DXGI_FORMAT_BC1_UNORM_SRGB : DXGI_FORMAT_BC1_UNORM;
+				desc.SampleDesc.Count = 1;
+				desc.Usage = D3D11_USAGE_IMMUTABLE;
+				desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+				ComPtr<ID3D11Texture2D> texture;
+				HRESULT                 hr = a_device->CreateTexture2D(&desc, mips.data(), &texture);
+				if (SUCCEEDED(hr)) {
+					hr = a_device->CreateShaderResourceView(texture.Get(), nullptr, &s.view);
+				}
+				s.pixels = {};
+				if (FAILED(hr)) {
+					log::error("slot {}: no texture ({:#x})", i, static_cast<std::uint32_t>(hr));
+					s.state = State::kFailed;
+					continue;
+				}
+				s.patched = tex->rendererTexture;
+				s.before = reinterpret_cast<ID3D11ShaderResourceView*>(s.patched->srView);
+				s.view->AddRef();  // the game's reference: it may let go of it itself
+				s.patched->srView = reinterpret_cast<REX::W32::ID3D11ShaderResourceView*>(s.view.Get());
+				s.state = State::kShown;
+			}
+		}
+
+		int minis = 0;
+		for (auto& [picture, t] : _thumbs) {
+			if (t.pixels.px.empty() || t.view) {
+				continue;
+			}
+			if (++minis > 8) {
+				break;
+			}
+			D3D11_TEXTURE2D_DESC desc{};
+			desc.Width = static_cast<UINT>(t.w);
+			desc.Height = static_cast<UINT>(t.h);
+			desc.MipLevels = 1;
+			desc.ArraySize = 1;
+			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			desc.SampleDesc.Count = 1;
+			desc.Usage = D3D11_USAGE_IMMUTABLE;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			const D3D11_SUBRESOURCE_DATA data{ t.pixels.px.data(), static_cast<UINT>(t.w * 4), 0 };
+			ComPtr<ID3D11Texture2D>      texture;
+			if (FAILED(a_device->CreateTexture2D(&desc, &data, &texture)) || FAILED(a_device->CreateShaderResourceView(texture.Get(), nullptr, &t.view))) {
+				t.failed = true;
+			}
+			t.pixels = {};
+		}
+		if (_thumbs.size() > kMostThumbs && _frame % 60 == 0) {
+			for (auto it = _thumbs.begin(); it != _thumbs.end();) {
+				if (it->second.view && it->second.used + 300 < _frame) {
+					_old.emplace_back(_frame, it->second.view);
+					it = _thumbs.erase(it);
+				} else {
+					++it;
+				}
+			}
+		}
+	}
+}

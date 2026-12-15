@@ -1,0 +1,475 @@
+#include "Ui.h"
+
+#include "F4SEMenuFramework.h"
+#include "Forms.h"
+#include "Gallery.h"
+#include "Lang.h"
+#include "MenuWatch.h"
+#include "Settings.h"
+#include "Tasks.h"
+#include "Text.h"
+
+namespace pt::Ui
+{
+	namespace
+	{
+		using namespace ImGuiMCP;
+
+		MENU_WINDOW                g_window{ nullptr };
+		std::atomic<std::uint32_t> g_target{ 0 };
+		std::atomic<bool>          g_typing{ false };   // the search box has the keyboard
+		std::atomic<bool>          g_binding{ false };  // the settings page is waiting for a key
+		std::atomic<DWORD>         g_pageAt{ 0 };       // ...and when that page was last drawn (closed halfway: not waiting any more)
+		std::atomic<bool>          g_fresh{ false };    // just opened
+
+		// the window's own (render thread)
+		char        g_search[128]{};
+		std::string g_folder;  // "\1" = all
+		float       g_tile = 150.0f;
+
+		void OnGame(std::function<void()> a_fn) { tasks::Post(std::move(a_fn)); }
+
+		void Tell(const char* a_text) { RE::SendHUDMessage::ShowHUDMessage(a_text, nullptr, false, false); }
+
+		// (a translation's % must not be read as a format)
+		void Say(const char* a_text) { TextUnformatted(a_text); }
+		void Say(const std::string& a_text) { TextUnformatted(a_text.c_str()); }
+		void Dim(const char* a_text) { TextDisabled("%s", a_text); }
+		void Tip(const char* a_text)
+		{
+			if (IsItemHovered()) {
+				SetTooltip("%s", a_text);
+			}
+		}
+
+		ImVec2 Room()
+		{
+			ImVec2 v{};
+			GetContentRegionAvail(&v);
+			return v;
+		}
+
+		void SayWrapped(const char* a_text)
+		{
+			PushTextWrapPos(0.0f);
+			Say(a_text);
+			PopTextWrapPos();
+		}
+
+		bool FitButtons(bake::Fit& a_fit)
+		{
+			static constexpr std::array<std::pair<const char*, const char*>, 3> kFits{ {
+				{ "picture.fit.fill", "picture.fit.fill.tip" },
+				{ "picture.fit.whole", "picture.fit.whole.tip" },
+				{ "picture.fit.stretch", "picture.fit.stretch.tip" },
+			} };
+			bool changed = false;
+			for (int i = 0; i < 3; ++i) {
+				if (i > 0) {
+					SameLine();
+				}
+				PushID(i);
+				if (RadioButton(T(kFits[i].first), static_cast<int>(a_fit) == i)) {
+					a_fit = static_cast<bake::Fit>(i);
+					changed = true;
+				}
+				Tip(T(kFits[i].second));
+				PopID();
+			}
+			return changed;
+		}
+
+		// One picture: its thumbnail with the name under it. True when it's clicked.
+		bool Tile(const files::Picture& a_picture, bool a_now)
+		{
+			const float  name = GetTextLineHeight() + 6.0f;
+			const ImVec2 size{ g_tile, g_tile + name };
+			ImVec2       at{};
+			GetCursorScreenPos(&at);
+			const bool clicked = InvisibleButton("##tile", size);
+			if (!IsItemVisible()) {
+				return clicked;
+			}
+			const bool hot = IsItemHovered();
+			auto*      draw = GetWindowDrawList();
+			const auto box = ImVec2{ at.x + size.x, at.y + size.y };
+			ImDrawListManager::AddRectFilled(draw, at, box, hot ? IM_COL32(70, 78, 70, 255) : IM_COL32(32, 35, 33, 255), 4.0f, 0);
+			const auto thumb = Gallery::Get().Thumbnail(a_picture.path);
+			if (thumb.view && thumb.w > 0 && thumb.h > 0) {
+				const float  scale = (g_tile - 10.0f) / static_cast<float>(std::max(thumb.w, thumb.h));
+				const ImVec2 half{ thumb.w * scale * 0.5f, thumb.h * scale * 0.5f };
+				const ImVec2 mid{ at.x + g_tile * 0.5f, at.y + g_tile * 0.5f };
+				ImDrawListManager::AddImage(draw, thumb.view, { mid.x - half.x, mid.y - half.y }, { mid.x + half.x, mid.y + half.y }, { 0.0f, 0.0f },
+					{ 1.0f, 1.0f }, IM_COL32_WHITE);
+			} else if (thumb.failed) {
+				ImDrawListManager::AddText(draw, { at.x + 8.0f, at.y + g_tile * 0.45f }, IM_COL32(190, 120, 100, 255), T("window.unreadable"));
+			}
+			ImDrawListManager::PushClipRect(draw, { at.x + 6.0f, at.y + g_tile }, { box.x - 6.0f, box.y }, true);
+			ImDrawListManager::AddText(draw, { at.x + 6.0f, at.y + g_tile + 1.0f }, IM_COL32(225, 225, 215, 255), a_picture.name.c_str());
+			ImDrawListManager::PopClipRect(draw);
+			if (a_now) {
+				ImDrawListManager::AddRect(draw, at, box, IM_COL32(120, 220, 130, 255), 4.0f, 0, 3.0f);
+			}
+			if (hot) {
+				SetTooltip("%s", Narrow(a_picture.path).c_str());
+			}
+			return clicked;
+		}
+
+		void Pictures(const std::vector<files::Picture>& a_all, const std::optional<Hung>& a_now, std::uint32_t a_target, float a_bottom)
+		{
+			std::vector<std::string> folders;
+			for (const auto& p : a_all) {
+				if (std::ranges::find(folders, p.folder) == folders.end()) {
+					folders.push_back(p.folder);
+				}
+			}
+			const bool some = folders.size() > 1 || (folders.size() == 1 && !folders[0].empty());
+			if (g_folder != "\1" && std::ranges::find(folders, g_folder) == folders.end()) {
+				g_folder = "\1";
+			}
+			if (some) {
+				if (BeginChild("##folders", { Room().x * 0.2f, -a_bottom }, ImGuiChildFlags_Border)) {
+					if (Selectable(T("window.all"), g_folder == "\1")) {
+						g_folder = "\1";
+					}
+					for (const auto& f : folders) {
+						PushID(f.c_str());
+						if (Selectable(f.empty() ? T("window.top") : f.c_str(), g_folder == f)) {
+							g_folder = f;
+						}
+						PopID();
+					}
+				}
+				EndChild();
+				SameLine();
+			}
+			if (BeginChild("##pictures", { 0.0f, -a_bottom }, ImGuiChildFlags_Border)) {
+				const auto                         find = LowerW(Widen(g_search));
+				std::vector<const files::Picture*> shown;
+				for (const auto& p : a_all) {
+					if ((g_folder == "\1" || p.folder == g_folder) && (find.empty() || LowerW(p.path).find(find) != std::wstring::npos)) {
+						shown.push_back(&p);
+					}
+				}
+				if (shown.empty()) {
+					Dim(T("window.nomatch"));
+				}
+				constexpr float gap = 8.0f;
+				const int       across = std::max(1, static_cast<int>((Room().x + gap) / (g_tile + gap)));
+				const float     row = g_tile + GetTextLineHeight() + 6.0f + gap;
+				const int       rows = (static_cast<int>(shown.size()) + across - 1) / across;
+				const float     top = GetScrollY(), height = GetWindowHeight();
+				PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{ gap, gap });
+				// only the rows in view (a thousand pictures cost nothing): space for the rest
+				const int first = std::clamp(static_cast<int>(top / row) - 1, 0, std::max(0, rows - 1));
+				const int last = std::min(rows, static_cast<int>((top + height) / row) + 2);
+				if (first > 0) {
+					Dummy({ 1.0f, first * row - gap });
+				}
+				for (int r = first; r < last; ++r) {
+					for (int c = 0; c < across; ++c) {
+						const auto i = static_cast<std::size_t>(r * across + c);
+						if (i >= shown.size()) {
+							break;
+						}
+						if (c > 0) {
+							SameLine();
+						}
+						PushID(static_cast<int>(i));
+						if (Tile(*shown[i], a_now && a_now->picture == shown[i]->path)) {
+							OnGame([a_target, path = shown[i]->path]() { Gallery::Get().Hang(a_target, path); });
+						}
+						PopID();
+					}
+				}
+				if (last < rows) {
+					Dummy({ 1.0f, (rows - last) * row - gap });
+				}
+				PopStyleVar(1);
+			}
+			EndChild();
+		}
+
+		void __stdcall RenderWindow()
+		{
+			const auto target = g_target.load();
+			auto*      viewport = GetMainViewport();
+			if (!viewport || !g_window) {
+				return;
+			}
+			const bool fresh = g_fresh.exchange(false);
+			SetNextWindowPos({ viewport->Pos.x + viewport->Size.x * 0.5f, viewport->Pos.y + viewport->Size.y * 0.5f }, ImGuiCond_Appearing, { 0.5f, 0.5f });
+			SetNextWindowSize({ viewport->Size.x * 0.6f, viewport->Size.y * 0.7f }, ImGuiCond_FirstUseEver);
+			g_tile = std::clamp(viewport->Size.y * 0.13f, 100.0f, 280.0f);
+			bool       open = true;
+			const auto title = std::string(T("window.title")) + "###PictureThis";
+			if (Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse)) {
+				auto&      gallery = Gallery::Get();
+				const auto now = gallery.On(target);
+				const auto all = gallery.Pictures();
+
+				if (now) {
+					Say(F("window.now", { { "picture", Narrow(now->picture) } }));
+				} else {
+					Dim(T("window.blank"));
+				}
+				SetNextItemWidth(Room().x * 0.4f);
+				if (fresh) {
+					g_search[0] = '\0';
+				}
+				InputTextWithHint("##search", T("window.search"), g_search, sizeof(g_search));
+				g_typing = IsItemActive();
+				SameLine();
+				if (Button(T("window.refresh"))) {
+					gallery.Refresh();
+				}
+				if (all) {
+					SameLine();
+					Dim(all->size() == 1 ? T("window.count.one") : F("window.count.other", { { "n", std::to_string(all->size()) } }).c_str());
+				}
+
+				const float bottom = GetFrameHeightWithSpacing() + 6.0f;
+				if (!all || all->empty()) {
+					if (BeginChild("##none", { 0.0f, -bottom }, ImGuiChildFlags_Border)) {
+						if (all) {
+							std::error_code ec;
+							SayWrapped(T("window.empty"));
+							SayWrapped(Narrow(std::filesystem::absolute(Settings::Get().PicturesFolder(), ec).wstring()).c_str());
+						} else {
+							Dim(T("window.looking"));
+						}
+					}
+					EndChild();
+				} else {
+					Pictures(*all, now, target, bottom);
+				}
+
+				BeginDisabled(!now);
+				auto fit = now ? now->fit : static_cast<bake::Fit>(Settings::Get().fit);
+				Say(T("picture.fit"));
+				SameLine();
+				if (FitButtons(fit)) {
+					OnGame([target, fit]() { Gallery::Get().Change(target, fit, 0); });
+				}
+				SameLine();
+				if (Button(T("picture.turn"))) {
+					OnGame([target]() { Gallery::Get().Change(target, std::nullopt, 1); });
+				}
+				Tip(T("picture.turn.tip"));
+				SameLine();
+				if (Button(T("picture.remove"))) {
+					OnGame([target]() { Gallery::Get().TakeDown(target); });
+				}
+				Tip(T("picture.remove.tip"));
+				EndDisabled();
+				SameLine();
+				if (Button(T("window.close")) || (!fresh && IsKeyPressed(ImGuiKey_Escape, false))) {
+					open = false;
+				}
+			}
+			End();
+			if (!open) {
+				g_typing = false;
+				g_window->IsOpen = false;
+			}
+		}
+
+		std::string KeyName(int a_key)
+		{
+			if (a_key <= 0) {
+				return T("settings.key.none");
+			}
+			auto scan = ::MapVirtualKeyW(static_cast<UINT>(a_key), MAPVK_VK_TO_VSC);
+			switch (a_key) {  // (these share their scan codes with the number pad's)
+			case VK_INSERT: case VK_DELETE: case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT:
+			case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_DIVIDE: case VK_NUMLOCK:
+				scan |= 0x100;
+				break;
+			default:
+				break;
+			}
+			wchar_t name[64]{};
+			return ::GetKeyNameTextW(static_cast<LONG>(scan << 16), name, static_cast<int>(std::size(name))) > 0 ? Narrow(name) :
+			                                                                                                         std::format("{:#x}", a_key);
+		}
+
+		void __stdcall RenderSettings()
+		{
+			auto& s = Settings::Get();
+			bool  changed = false;
+			g_pageAt = ::GetTickCount();
+
+			static bool armed = false;  // (the click, or a key already held, isn't the answer)
+			Say(T("settings.key"));
+			Tip(T("settings.key.tip"));
+			SameLine();
+			if (Button(((g_binding ? std::string(T("settings.key.press")) : KeyName(s.key)) + "##key").c_str())) {
+				g_binding = !g_binding;
+				armed = false;
+			}
+			Tip(T("settings.key.tip"));
+			SameLine();
+			if (Button(T("settings.key.clear"))) {
+				s.key = 0;
+				g_binding = false;
+				changed = true;
+			}
+			if (g_binding) {
+				int down = 0;
+				for (int k = VK_BACK; k < 0xFF && !down; ++k) {
+					const bool sided = k == VK_SHIFT || k == VK_CONTROL || k == VK_MENU;  // (their left and right ones answer too)
+					down = !sided && (::GetAsyncKeyState(k) & 0x8000) ? k : 0;
+				}
+				if (!down) {
+					armed = true;
+				} else if (armed) {
+					if (down != VK_ESCAPE) {
+						s.key = down;
+						changed = true;
+					}
+					g_binding = false;
+				}
+			}
+
+			static int size = 0;  // (while the list is being picked from)
+			static constexpr std::array<int, 4> kSizes{ 512, 1024, 2048, 4096 };
+			static const char* const            kSizeNames[]{ "512", "1024", "2048", "4096" };
+			size = 0;
+			for (int i = 0; i < 4; ++i) {
+				size = s.maxSize >= kSizes[i] ? i : size;
+			}
+			Separator();
+			Say(T("settings.fit"));
+			SameLine();
+			auto fit = static_cast<bake::Fit>(s.fit);
+			if (FitButtons(fit)) {
+				s.fit = static_cast<int>(fit);
+				changed = true;
+			}
+			SetNextItemWidth(Room().x * 0.3f);
+			if (Combo(T("settings.size"), &size, kSizeNames, 4)) {
+				s.maxSize = kSizes[size];
+				changed = true;
+				OnGame([]() { Gallery::Get().Remake(); });
+			}
+			Tip(T("settings.size.tip"));
+			SetNextItemWidth(Room().x * 0.3f);
+			SliderFloat(T("settings.reach"), &s.reach, 100.0f, 2000.0f, "%.0f");
+			changed |= IsItemDeactivatedAfterEdit();
+			Tip(T("settings.reach.tip"));
+			Separator();
+			std::error_code ec;
+			Say(T("settings.folder"));
+			SayWrapped(Narrow(std::filesystem::absolute(s.PicturesFolder(), ec).wstring()).c_str());
+			Tip(T("settings.folder.tip"));
+			if (changed) {
+				s.Save();
+			}
+		}
+
+		struct ActivateSink final : RE::BSTEventSink<RE::TESActivateEvent>
+		{
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent& a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				if (a_event.objectActivated && a_event.actionRef && a_event.actionRef.get() == RE::PlayerCharacter::GetSingleton() &&
+					!menus::Workshop() && forms::IsBlank(a_event.objectActivated.get())) {
+					OnGame([id = a_event.objectActivated->GetFormID()]() { Open(RE::TESForm::GetFormByID<RE::TESObjectREFR>(id)); });
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		void KeyPressed()
+		{
+			if (g_window && g_window->IsOpen) {
+				g_window->IsOpen = false;
+				return;
+			}
+			const auto painting = canvas::Aimed(Settings::Get().reach);
+			if (!painting) {
+				Tell(T("message.aim"));
+				return;
+			}
+			Open(painting.get());
+		}
+	}
+
+	void Register()
+	{
+		static bool page = false;
+		const auto  host = F4SEMenuFramework_GetHostModule();
+		if (!host || !::GetProcAddress(host, "AddWindow")) {
+			return;
+		}
+		if (!page) {
+			page = true;
+			F4SEMenuFramework::SetSection("Picture This");
+			F4SEMenuFramework::AddSectionItem(T("settings.page"), RenderSettings);
+		}
+		if (!g_window) {
+			g_window = F4SEMenuFramework::AddWindow(RenderWindow, true);
+			log::info("window {}", g_window ? "ready" : "could not be made");
+		}
+	}
+
+	void Open(RE::TESObjectREFR* a_painting)
+	{
+		if (!a_painting || !canvas::IsPainting(a_painting) || menus::Blocking()) {
+			return;
+		}
+		Register();
+		if (!g_window) {
+			Tell(T("message.menu"));
+			return;
+		}
+		g_target = a_painting->GetFormID();
+		if (!Gallery::Get().Pictures()) {
+			Gallery::Get().Refresh();
+		}
+		g_fresh = true;
+		g_window->BlockUserInput = true;
+		g_window->IsOpen = true;
+	}
+
+	void Listen()
+	{
+		static ActivateSink sink;
+		static bool         listening = false;
+		if (auto* source = listening ? nullptr : RE::TESActivateEvent::GetEventSource()) {
+			source->RegisterSink(&sink);
+			listening = true;
+		}
+	}
+
+	void OnPresent()
+	{
+		static bool        was = false;
+		static DWORD       last = 0;
+		static std::atomic<bool> queued{ false };
+		const int          key = Settings::Get().key;
+		DWORD              owner = 0;
+		::GetWindowThreadProcessId(::GetForegroundWindow(), &owner);
+		const bool down = key > 0 && owner == ::GetCurrentProcessId() && (::GetAsyncKeyState(key) & 0x8000) != 0;
+		const bool open = g_window && g_window->IsOpen.load();
+		if (!open) {
+			g_typing = false;
+		}
+		if (g_binding && ::GetTickCount() - g_pageAt > 500) {
+			g_binding = false;
+		}
+		if (down && !was && !g_typing && !g_binding && !menus::Blocking() && (open || !F4SEMenuFramework::IsAnyBlockingWindowOpened())) {
+			OnGame(KeyPressed);
+		}
+		was = down;
+
+		const DWORD now = ::GetTickCount();
+		if (now - last >= 250 && !queued.exchange(true)) {
+			last = now;
+			OnGame([]() {
+				queued = false;
+				Gallery::Get().Update();
+			});
+		}
+	}
+}
