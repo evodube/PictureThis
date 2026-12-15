@@ -4,8 +4,11 @@
 namespace pt::forms
 {
 	inline constexpr auto          kPlugin = "PictureThis.esl"sv;
-	inline constexpr std::uint32_t kFirstBlank = 0x800, kLastBlank = 0x832;
+	inline constexpr std::uint32_t kFirstBlank = 0x800, kLastBlank = 0x832;  // the game's models
+	inline constexpr std::uint32_t kFirstOwn = 0x890, kLastOwn = 0x8CF;      // our own
 	inline constexpr std::uint32_t kMenuList = 0x885;
+	inline constexpr std::uint32_t kLitMenu = 0x911;  // KYWD: the lit posters, Contraptions' frames
+	inline constexpr auto          kContraptions = "DLCworkshop02.esm"sv;
 	inline constexpr std::uint32_t kWallDecorations = 0x001B4AA8;  // FLST WorkshopMenu01Decor02WallDecorations
 
 	// one of our blanks: activating it opens the pictures
@@ -13,7 +16,11 @@ namespace pt::forms
 	{
 		auto* base = a_ref ? a_ref->GetObjectReference() : nullptr;
 		auto* file = base ? base->GetFile(0) : nullptr;
-		return file && file->GetFilename() == kPlugin && base->GetLocalFormID() >= kFirstBlank && base->GetLocalFormID() <= kLastBlank;
+		if (!file || file->GetFilename() != kPlugin) {
+			return false;
+		}
+		const auto id = base->GetLocalFormID();
+		return (id >= kFirstBlank && id <= kLastBlank) || (id >= kFirstOwn && id <= kLastOwn);
 	}
 
 	// Decorations > Picture This, after Wall Decorations. Put in when the game's data is loaded, not by overriding the
@@ -27,6 +34,14 @@ namespace pt::forms
 		if (!ours || !walls) {
 			log::error("build menu: {} isn't loaded: no blanks to build", ours ? "Wall Decorations" : "PictureThis.esl");
 			return;
+		}
+		if (const auto* dlc = data->LookupModByName(kContraptions); !dlc || dlc->compileIndex == 0xFF) {
+			auto&      menus = ours->arrayOfForms;
+			const auto lit = std::ranges::find(menus, data->LookupForm(kLitMenu, kPlugin));
+			if (lit != menus.end()) {
+				menus.erase(lit);
+				log::info("build menu: no Lit Posters, the Contraptions Workshop DLC isn't loaded");
+			}
 		}
 		int added = 0;
 		for (auto* list : data->GetFormArray<RE::BGSListForm>()) {

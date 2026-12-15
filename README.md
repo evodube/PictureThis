@@ -3,8 +3,9 @@
 Your own pictures on the paintings in your Fallout 4 settlements. Build a blank (Decorations > Picture This), look at it,
 press **P** (or activate it), and choose a picture. No Creation Kit, no DDS files, no plugin per picture.
 
-- 51 blanks, all the game's own models: 26 square, 16 landscape, 7 portrait, 2 bare canvases. Each holds its own picture,
-  however many you build.
+- 79 blanks: 51 of the game's paintings (26 square, 16 landscape, 7 portrait, 2 bare canvases), 3 giant paintings, 10 paper
+  posters, 2 lit posters (with the Contraptions DLC), 6 desk photo frames and a square photo, 2 metal signs, 4 billboards.
+  Each holds its own picture, however many you build.
 - The game's own paintings of the same models work too, wherever they stand as objects of their own.
 - PNG, JPG and WEBP (stills), in `Data\PictureThis` or any folder you name in the INI.
 - Fill, whole picture or stretch; quarter turns for paintings hung on their side.
@@ -25,6 +26,7 @@ compressed to BC1 on a thread of their own (`src/Files.cpp`, `src/Bake.cpp`), an
 | `src/Gallery` | which painting has what, the save, the textures |
 | `src/Ui` | the window, the settings page, the key |
 | `tools/make_esl.py` | writes PictureThis.esl (the blanks and the build menu) |
+| `tools/make_nif.py` | wrote `dist/Data/Meshes` and `Materials`, from the game's own models |
 | `tools/make_lang.py` | writes `Lang/en.json` from `src/Strings.inc` |
 | `tests/` | run anywhere: `g++ -std=c++20 -Ithird_party tests/bake_test.cpp src/Bake.cpp src/LangFile.cpp` |
 

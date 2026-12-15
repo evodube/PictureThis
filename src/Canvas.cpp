@@ -35,6 +35,15 @@ namespace pt::canvas
 			           nullptr;
 		}
 
+		// A glowing material's second picture, what it gives off light with (the lit posters): right after the base class's
+		// members, as in F4SE 0.6.23's BSLightingShaderMaterialGlowmap and Real Videos. Null: it doesn't glow.
+		RE::NiPointer<RE::NiTexture>* GlowTexture(RE::BSLightingShaderMaterialBase* a_mat)
+		{
+			return a_mat && a_mat->GetFeature() == RE::BSShaderMaterial::Feature::kGlowmap ?
+			           reinterpret_cast<RE::NiPointer<RE::NiTexture>*>(a_mat + 1) :
+			           nullptr;
+		}
+
 		// The renderer keeps each mesh's draw commands, textures included: after a change, have it make them again (as
 		// Real Videos does)
 		void Redraw(RE::BSShaderProperty* a_prop)
@@ -270,6 +279,9 @@ namespace pt::canvas
 	bool IsPainting(RE::TESObjectREFR* a_ref)
 	{
 		const auto path = ModelPath(a_ref);
+		if (path.starts_with("picturethis\\")) {
+			return true;  // (tools/make_nif.py)
+		}
 		if (!path.starts_with("setdressing\\") || path.find("dest.nif") != std::string::npos) {
 			return false;
 		}
@@ -296,7 +308,7 @@ namespace pt::canvas
 		RE::NiPointer<RE::TESObjectREFR> best;
 		float                            bestAt = a_reach + eye.GetDistance(player->GetPosition() + Point{ 0.0f, 0.0f, 110.0f });  // (third person: the camera's further back)
 		ForEachLoadedCell([&](RE::TESObjectCELL* a_cell) {
-			a_cell->ForEachReferenceInRange(eye, a_reach + 600.0f, [&](RE::TESObjectREFR* a_ref) {
+			a_cell->ForEachReferenceInRange(eye, a_reach + 1000.0f, [&](RE::TESObjectREFR* a_ref) {
 				constexpr auto next = RE::BSContainer::ForEachResult::kContinue;
 				if (!a_ref || a_ref->IsActor() || a_ref->IsDeleted() || a_ref->IsDisabled() || !IsPainting(a_ref)) {
 					return next;
@@ -339,7 +351,7 @@ namespace pt::canvas
 		std::vector<RE::BSGeometry*> all;
 		Collect(root, all);
 
-		// the canvas: its texture is one of the game's canvases or paintings (the frame has its own). With none by name (a
+		// the canvas: in our own models it's called so; in the game's, its texture is one of the game's canvases or paintings (the frame has its own). With none by name (a
 		// retexture that renamed them), whatever shows the most to the room
 		RE::BSGeometry* pick = nullptr;
 		Front           front;
@@ -351,7 +363,7 @@ namespace pt::canvas
 				continue;
 			}
 			const auto name = mat->diffuseTexture ? LowerA(std::string(mat->diffuseTexture->GetName())) : std::string();
-			const bool isCanvas = name.find("paintingcanvas") != std::string::npos || name.find("paintingsgeneric") != std::string::npos ||
+			const bool isCanvas = Str(geom->name).starts_with("PictureThisCanvas") || name.find("paintingcanvas") != std::string::npos || name.find("paintingsgeneric") != std::string::npos ||
 			                      name.find("picturethis") != std::string::npos;
 			const auto m = Measure(geom, root);
 			if (m.area > 0.0f && (isCanvas > named || (isCanvas == named && m.area > front.area))) {
@@ -402,6 +414,11 @@ namespace pt::canvas
 		a_binding.original = mat->diffuseTexture;
 		a_binding.texture.reset(a_texture);
 		mat->diffuseTexture.reset(a_texture);
+		if (auto* glow = GlowTexture(mat)) {
+			a_binding.glows = true;
+			a_binding.originalGlow = *glow;
+			glow->reset(a_texture);
+		}
 
 		// the shader does uv * scale + offset: the canvas's part of the texture becomes the whole of it
 		const auto& s = a_found.shape;
@@ -425,6 +442,9 @@ namespace pt::canvas
 			if (prop && prop->material == a_binding.material) {
 				auto* mat = static_cast<RE::BSLightingShaderMaterialBase*>(a_binding.material);
 				mat->diffuseTexture = a_binding.original;
+				if (auto* glow = GlowTexture(mat); glow && a_binding.glows) {
+					*glow = a_binding.originalGlow;
+				}
 				for (int i = 0; i < 2; ++i) {
 					mat->texCoordOffset[i] = a_binding.offset[i];
 					mat->texCoordScale[i] = a_binding.scale[i];

@@ -21,6 +21,8 @@ namespace pt::canvas
 		RE::BSShaderMaterial*         material{ nullptr };  // this painting's own copy (a reference of ours on it)
 		RE::NiPointer<RE::NiTexture>  texture;              // ours
 		RE::NiPointer<RE::NiTexture>  original;
+		RE::NiPointer<RE::NiTexture>  originalGlow;         // a lit poster's: what it glows with
+		bool                          glows{ false };
 		RE::NiPoint2                  offset[2]{};
 		RE::NiPoint2                  scale[2]{};
 		bool                          bound{ false };

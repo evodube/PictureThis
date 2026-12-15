@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes PictureThis.esl: the 51 blank paintings and canvases, and their build menu.
+"""Writes PictureThis.esl: the blanks and their build menu.
 
     python tools/make_esl.py [out.esl]
 
@@ -11,9 +11,14 @@ Form IDs (src/Forms.h expects the lists and keywords; never renumber a blank, th
     xx000885   FLST PictureThisMenuList           [880, then the menus in order]: the plugin puts it in the Decorations menu
                                                   (no list of the game's is overridden here)
     xx000886+  ARTO the menus' pictures
+    xx000890+  ACTI PictureThis<model>            the blanks of our own models, in MORE's order (up to xx0008CF)
+    xx0008D0+  COBJ their recipes, the same order
+    xx000910+  KYWD their menus; xx000918+ ARTO those menus' pictures
+    xx000920+  TRNS how each is framed in the menu's preview, the same order
 
-Every model is Fallout4.esm's own, with no material swap: the game's paintings are a frame and an empty canvas that a
+BLANKS' models are Fallout4.esm's own, with no material swap: the game's paintings are a frame and an empty canvas that a
 swap puts the picture on, so without one they're blank. Bounds and preview framing are the vanilla records' own.
+MORE's are in Meshes\\PictureThis (tools/make_nif.py).
 """
 
 import struct
@@ -25,13 +30,56 @@ OWN = 0x01000000  # (one master)
 MUSEUM, HOUSE, RUIN = "SetDressing\\ConcMuseum\\", "SetDressing\\PlayerHouse\\", "SetDressing\\PlayerHouse_Ruin\\"
 SMALL_PREVIEW, WIDE_PREVIEW = 0x00097648, 0x00097649  # TRNS of the vanilla build menu's paintings
 
-SQUARE, LANDSCAPE, PORTRAIT, CANVAS = range(4)
+SQUARE, LANDSCAPE, PORTRAIT, CANVAS, OTHER = range(5)
 
 # (name, editor ID, its keyword, its picture's ARTO, shape, the clean ones?: None = the shape isn't split), as listed in game
 MENUS = [("Square (Dirty)", "Square", 0x881, 0x887, SQUARE, False), ("Square (Clean)", "SquareClean", 0x88B, 0x88D, SQUARE, True),
          ("Landscape (Dirty)", "Landscape", 0x882, 0x888, LANDSCAPE, False),
          ("Landscape (Clean)", "LandscapeClean", 0x88C, 0x88E, LANDSCAPE, True),
-         ("Portrait", "Portrait", 0x883, 0x889, PORTRAIT, None), ("Canvas", "Canvas", 0x884, 0x88A, CANVAS, None)]
+         ("Portrait", "Portrait", 0x883, 0x889, PORTRAIT, None), ("Canvas", "Canvas", 0x884, 0x88A, CANVAS, None),
+         ("Posters", "Posters", 0x910, 0x918, OTHER, None), ("Lit Posters", "LitPosters", 0x911, 0x919, OTHER, None),
+         ("Photo Frames", "PhotoFrames", 0x912, 0x91A, OTHER, None),
+         ("Signs and Billboards", "Signs", 0x913, 0x91B, OTHER, None)]
+POSTERS, LIT, PHOTOS, SIGNS, WIDE_DIRTY = 0x910, 0x911, 0x912, 0x913, 0x882
+
+WOOD, STEEL, CLOTH, COPPER, GLASS = 0x0001FAC2, 0x0001FABD, 0x001223C7, 0x0001FA9C, 0x0001FAA4
+CAN_BE_POWERED, POWER_CONNECTION = 0x0003037E, 0x00054BA4
+LIT_COST = [(STEEL, 2), (CLOTH, 1), (COPPER, 1), (GLASS, 1)]  # as Contraptions'
+
+# (menu, name, model, bounds, what it costs, keywords), in form ID order: new ones go at the end. In a menu they're listed
+# as here, after any of BLANKS'.
+MORE = [
+    (POSTERS, "Movie Theater Poster", "PosterTheater", (-81, -1, -122, 81, 0, 122), [(CLOTH, 2)], []),
+    (POSTERS, "Tall Poster", "PosterTall", (-32, -1, -86, 32, 0, 86), [(CLOTH, 1)], []),
+    (POSTERS, "Large Poster", "PosterLarge", (-31, -1, -46, 31, 0, 46), [(CLOTH, 1)], []),
+    (POSTERS, "Medium Poster", "PosterMedium", (-26, -1, -34, 26, 0, 34), [(CLOTH, 1)], []),
+    (POSTERS, "Small Poster", "PosterSmall", (-19, -1, -25, 19, 0, 25), [(CLOTH, 1)], []),
+    (POSTERS, "Wide Poster", "PosterWide", (-64, -1, -36, 64, 0, 36), [(CLOTH, 1)], []),
+    (POSTERS, "Large Landscape Poster", "PosterLandscapeLarge", (-46, -1, -31, 46, 0, 31), [(CLOTH, 1)], []),
+    (POSTERS, "Small Landscape Poster", "PosterLandscapeSmall", (-36, -1, -25, 36, 0, 25), [(CLOTH, 1)], []),
+    (POSTERS, "Large Square Poster", "PosterSquareLarge", (-48, -1, -48, 48, 0, 48), [(CLOTH, 1)], []),
+    (POSTERS, "Small Square Poster", "PosterSquareSmall", (-28, -1, -28, 28, 0, 28), [(CLOTH, 1)], []),
+    (LIT, "Lit Poster (Glowing)", "LitPosterGlow", (-35, -16, -57, 35, 0, 67), LIT_COST, [POWER_CONNECTION, CAN_BE_POWERED]),
+    (LIT, "Lit Poster (Lamp)", "LitPosterLamp", (-35, -19, -57, 35, 0, 57), LIT_COST, [CAN_BE_POWERED]),
+    (PHOTOS, "Desk Frame 1 (Dirty)", "DeskFrame1Dirty", (-10, -4, 0, 10, 4, 24), [(WOOD, 1)], []),
+    (PHOTOS, "Desk Frame 1 (Clean)", "DeskFrame1Clean", (-10, -4, 0, 10, 4, 24), [(WOOD, 1)], []),
+    (PHOTOS, "Desk Frame 2 (Dirty)", "DeskFrame2Dirty", (-10, -4, 0, 10, 4, 24), [(WOOD, 1)], []),
+    (PHOTOS, "Desk Frame 2 (Clean)", "DeskFrame2Clean", (-10, -4, 0, 10, 4, 24), [(WOOD, 1)], []),
+    (PHOTOS, "Desk Frame 3 (Dirty)", "DeskFrame3Dirty", (-10, -4, 0, 10, 4, 24), [(WOOD, 1)], []),
+    (PHOTOS, "Desk Frame 3 (Clean)", "DeskFrame3Clean", (-10, -4, 0, 10, 4, 24), [(WOOD, 1)], []),
+    (PHOTOS, "Square Photo", "PhotoSquare", (-16, -1, -16, 16, 0, 16), [(CLOTH, 1)], []),
+    (SIGNS, "Metal Sign 1", "SignMetal1", (-103, -5, -55, 103, 0, 55), [(STEEL, 4)], []),
+    (SIGNS, "Metal Sign 2", "SignMetal2", (-104, -6, -56, 104, 1, 56), [(STEEL, 4)], []),
+    (SIGNS, "Small Billboard 1", "BillboardSmall1", (-251, -16, 0, 251, 16, 497), [(STEEL, 10), (WOOD, 5)], []),
+    (SIGNS, "Small Billboard 2", "BillboardSmall2", (-251, -16, 0, 251, 16, 497), [(STEEL, 10), (WOOD, 5)], []),
+    (SIGNS, "Medium Billboard", "BillboardMedium", (-710, -40, 0, 710, 40, 787), [(STEEL, 20), (WOOD, 10)], []),
+    (SIGNS, "Large Billboard", "BillboardLarge", (-794, -42, 0, 794, 41, 819), [(STEEL, 25), (WOOD, 15)], []),
+    (WIDE_DIRTY, "Giant Frame 1", "GiantPainting1", (-266, -8, -187, 266, 0, 188), [(WOOD, 10)], []),
+    (WIDE_DIRTY, "Giant Frame 2", "GiantPainting2", (-274, -8, -153, 274, 0, 153), [(WOOD, 10)], []),
+    (WIDE_DIRTY, "Giant Frame 3 (Torn)", "GiantPaintingTorn", (-266, -35, -187, 266, 0, 188), [(WOOD, 10)], []),
+]
+MORE_ACTI, MORE_COBJ, MORE_TRNS = 0x890, 0x8D0, 0x920
+assert len(MORE) <= 64
 
 
 def _blanks():
@@ -128,6 +176,40 @@ def recipe(i, b):
                   + sub(b"FNAM", u32(*(OWN | k for k in MENU[i][2]))) + sub(b"INTV", struct.pack("<HH", 1, MENU[i][1])))
 
 
+def framing(i, m):
+    """how it stands in the build menu's preview: its distance, height and size there. The game's paintings are 600 away for
+    104 across and 800 for 168; nothing's further than 1400, what needs to be is smaller instead"""
+    x0, _, z0, x1, _, z1 = m[3]
+    away = max(180.0, (x1 - x0) * 4.8, (z1 - z0) * 5.2)
+    scale = min(1.0, 1400.0 / away)
+    return record(b"TRNS", OWN | MORE_TRNS + i, sub(b"EDID", zs("PictureThisPreview" + m[2]))
+                  + sub(b"DATA", struct.pack("<9f", 0, away * scale, -(z0 + z1) / 2 * scale, 6.2, 0, 0.5236, scale, -1, 1)))
+
+
+def more_blank(i, m):
+    _, name, model, bounds, _, keywords = m
+    words = sub(b"KSIZ", u32(len(keywords))) + sub(b"KWDA", u32(*keywords)) if keywords else b""
+    return record(b"ACTI", OWN | MORE_ACTI + i, sub(b"EDID", zs("PictureThisBlank_" + model)) + sub(b"OBND", struct.pack("<6h", *bounds))
+                  + sub(b"PTRN", u32(OWN | MORE_TRNS + i)) + sub(b"FULL", zs(name)) + sub(b"MODL", zs(f"PictureThis\\{model}.nif")) + words
+                  + sub(b"ATTX", zs("Choose picture")) + sub(b"FNAM", struct.pack("<H", 0)))
+
+
+def more_recipe(i, m):
+    before = sum(m[0] in menus for _, _, menus in MENU.values()) + sum(o[0] == m[0] for o in MORE[:i])
+    return record(b"COBJ", OWN | MORE_COBJ + i, sub(b"EDID", zs("workshop_co_PictureThis_" + m[2]))
+                  + sub(b"YNAM", u32(0x000196B6)) + sub(b"ZNAM", u32(0x000196BD))
+                  + sub(b"FVPA", u32(*(v for part in m[4] for v in part))) + sub(b"DESC", zs(""))
+                  + sub(b"CNAM", u32(OWN | MORE_ACTI + i)) + sub(b"BNAM", u32(0x0008280B))
+                  + sub(b"FNAM", u32(OWN | m[0])) + sub(b"INTV", struct.pack("<HH", 1, before)))
+
+
+def more_art(form_id, editor_id, keyword, i):
+    _, _, model, bounds, _, _ = MORE[i]
+    return record(b"ARTO", form_id, sub(b"EDID", zs(editor_id)) + sub(b"OBND", struct.pack("<6h", *bounds))
+                  + sub(b"PTRN", u32(OWN | MORE_TRNS + i)) + sub(b"KSIZ", u32(1)) + sub(b"KWDA", u32(keyword))
+                  + sub(b"MODL", zs(f"PictureThis\\{model}.nif")) + sub(b"DNAM", u32(0)))
+
+
 def menu(form_id, editor_id, name):
     # type 9: a recipe filter, as the game's own build menu keywords
     return record(b"KYWD", form_id, sub(b"EDID", zs(editor_id)) + sub(b"CNAM", bytes.fromhex("ffffff00"))
@@ -145,15 +227,20 @@ def build():
     of = lambda keyword: next(b for i, b in enumerate(BLANKS) if keyword in MENU[i][2] and MENU[i][1] == 0)
     keywords = [menu(OWN | 0x880, "PictureThisMenu", "Picture This")]
     arts = [art(OWN | 0x886, "PictureThisMenuArt", OWN | 0x880, of(0x882))]
-    for name, editor_id, keyword, picture, _, _ in MENUS:
+    for name, editor_id, keyword, picture, shape, _ in MENUS:
         keywords.append(menu(OWN | keyword, "PictureThisMenu" + editor_id, name))
+        if shape == OTHER:
+            first = next(i for i, m in enumerate(MORE) if m[0] == keyword)
+            arts.append(more_art(OWN | picture, f"PictureThisMenu{editor_id}Art", OWN | keyword, first))
+            continue
         arts.append(art(OWN | picture, f"PictureThisMenu{editor_id}Art", OWN | keyword, of(keyword)))
     lists = [record(b"FLST", OWN | 0x885, sub(b"EDID", zs("PictureThisMenuList"))
                     + b"".join(sub(b"LNAM", u32(OWN | k)) for k in [0x880] + [m[2] for m in MENUS]))]
-    groups = [(b"KYWD", keywords), (b"ACTI", [blank(i, b) for i, b in enumerate(BLANKS)]), (b"FLST", lists),
-              (b"ARTO", arts), (b"COBJ", [recipe(i, b) for i, b in enumerate(BLANKS)])]
+    groups = [(b"KYWD", keywords), (b"TRNS", [framing(i, m) for i, m in enumerate(MORE)]),
+              (b"ACTI", [blank(i, b) for i, b in enumerate(BLANKS)] + [more_blank(i, m) for i, m in enumerate(MORE)]), (b"FLST", lists),
+              (b"ARTO", arts), (b"COBJ", [recipe(i, b) for i, b in enumerate(BLANKS)] + [more_recipe(i, m) for i, m in enumerate(MORE)])]
     count = sum(len(r) for _, r in groups) + len(groups)
-    header = record(b"TES4", 0, sub(b"HEDR", struct.pack("<fiI", 1.0, count, 0x890)) + sub(b"CNAM", zs("evodube"))
+    header = record(b"TES4", 0, sub(b"HEDR", struct.pack("<fiI", 1.0, count, 0x960)) + sub(b"CNAM", zs("evodube"))
                     + sub(b"SNAM", zs("Picture This: put your own pictures on paintings in your settlements"))
                     + sub(b"MAST", zs("Fallout4.esm")) + sub(b"DATA", bytes(8)), FLAG_MASTER | FLAG_LIGHT)
     return header + b"".join(group(s, r) for s, r in groups)
@@ -164,4 +251,4 @@ if __name__ == "__main__":
     data = build()
     with open(out, "wb") as f:
         f.write(data)
-    print(f"wrote {out}: {len(BLANKS)} blanks, {len(data)} bytes")
+    print(f"wrote {out}: {len(BLANKS) + len(MORE)} blanks, {len(data)} bytes")
