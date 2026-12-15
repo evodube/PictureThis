@@ -43,6 +43,7 @@ namespace pt
 		fit = static_cast<int>(Number(L"General", L"iFit", static_cast<float>(fit), 0, 2));
 		const auto size = Number(L"General", L"iMaxSize", static_cast<float>(maxSize), 512, 2048);
 		maxSize = size < 1024 ? 512 : size < 2048 ? 1024 : 2048;
+		wheel = Number(L"General", L"bWheelResizes", wheel ? 1.0f : 0.0f, 0, 1) >= 0.5f;
 		folder = Read(L"General", L"sPicturesFolder", L"");
 		language = Narrow(Read(L"General", L"sLanguage", L""));
 		log::info("settings: key {:#x}, pictures up to {} px, folder '{}'", key, maxSize, Narrow(PicturesFolder().wstring()));
@@ -57,6 +58,7 @@ namespace pt
 		put(L"General", L"fReach", std::format(L"{:.0f}", reach));
 		put(L"General", L"iFit", std::to_wstring(fit));
 		put(L"General", L"iMaxSize", std::to_wstring(maxSize));
+		put(L"General", L"bWheelResizes", wheel ? L"1" : L"0");
 	}
 
 	std::filesystem::path Settings::PicturesFolder() const

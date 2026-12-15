@@ -18,6 +18,10 @@ namespace pt::Ui
 		MENU_WINDOW                g_window{ nullptr };
 		std::atomic<std::uint32_t> g_target{ 0 };
 		std::atomic<bool>          g_framed{ false };   // the target's frame can have another finish
+		std::atomic<int>           g_size{ 0 };         // the target's, in percent; 0: not one of ours, its size isn't ours to change
+		std::atomic<std::uint32_t> g_wheel{ 0 };        // build mode, Shift held: the blank the wheel makes bigger or smaller
+		std::atomic<DWORD>         g_pressed{ 0 };      // when the game's Activate was pressed, until it's been seen to
+		std::atomic<DWORD>         g_activated{ 0 };    // when the player last activated anything
 		std::atomic<look::Shape>   g_fits{ look::Shape::kAny };  // the shape of the target's canvas
 		std::atomic<bool>          g_typing{ false };   // the search box has the keyboard
 		std::atomic<bool>          g_binding{ false };  // the settings page is waiting for a key
@@ -331,6 +335,38 @@ namespace pt::Ui
 					Dim(T("picture.frame.none"));
 				}
 
+				SameLine();
+				static int size = 0;  // (while it's being dragged)
+				static bool sizing = false;
+				if (!sizing) {
+					size = g_size;
+				}
+				BeginDisabled(size == 0);
+				const auto resize = [target](int a_size) {
+					OnGame([target, a_size]() {
+						g_size = forms::Resize(RE::TESForm::GetFormByID<RE::TESObjectREFR>(target), a_size);
+						Gallery::Get().Update();
+					});
+				};
+				int shown = size ? size : 100;
+				SetNextItemWidth(Room().x * 0.35f);
+				if (SliderInt(T("picture.size"), &shown, forms::kSmallest, forms::kBiggest, "%d%%")) {
+					size = std::clamp(shown, forms::kSmallest, forms::kBiggest);
+				}
+				sizing = IsItemActive();
+				typing |= sizing;  // (Ctrl + click: a number can be typed)
+				g_typing = typing;
+				if (IsItemDeactivatedAfterEdit()) {
+					resize(size);
+					g_size = size;
+				}
+				Tip(T("picture.size.tip"));
+				SameLine();
+				if (Button("100%")) {
+					resize(100);
+				}
+				EndDisabled();
+
 				BeginDisabled(!hung);
 				auto fit = hung ? now->fit : static_cast<bake::Fit>(Settings::Get().fit);
 				Say(T("picture.fit"));
@@ -447,6 +483,8 @@ namespace pt::Ui
 			SliderFloat(T("settings.reach"), &s.reach, 100.0f, 2000.0f, "%.0f");
 			changed |= IsItemDeactivatedAfterEdit();
 			Tip(T("settings.reach.tip"));
+			changed |= Checkbox(T("settings.wheel"), &s.wheel);
+			Tip(T("settings.wheel.tip"));
 			Separator();
 			Say(T("settings.folder"));
 			SayWrapped(Narrow(files::ShownFolder().wstring()).c_str());
@@ -456,17 +494,78 @@ namespace pt::Ui
 			}
 		}
 
+		// every key and button, as the game gets them: true keeps one from it
+		bool __stdcall OnInput(RE::InputEvent* a_event)
+		{
+			if (!a_event || *a_event->eventType != RE::INPUT_EVENT_TYPE::kButton) {
+				return false;
+			}
+			const auto* button = static_cast<const RE::ButtonEvent*>(a_event);
+			if (button->QJustPressed() && !menus::Workshop() && !menus::Blocking() && !(g_window && g_window->IsOpen)) {
+				if (const char* what = button->strUserEvent.c_str(); what && _stricmp(what, "Activate") == 0) {
+					g_pressed = std::max<DWORD>(::GetTickCount(), 1);
+				}
+			}
+			const auto id = g_wheel.load();
+			if (!id || *a_event->device != RE::INPUT_DEVICE::kMouse) {
+				return false;
+			}
+			const bool  up = button->idCode == std::to_underlying(RE::BS_BUTTON_CODE::kWheelUp);
+			if (!up && button->idCode != std::to_underlying(RE::BS_BUTTON_CODE::kWheelDown)) {
+				return false;
+			}
+			if (button->value != 0.0f) {
+				OnGame([id, by = up ? forms::kSizeStep : -forms::kSizeStep]() {
+					auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+					if (ref && forms::IsBlank(ref)) {
+						forms::Resize(ref, forms::SizeOf(ref) + by);
+						Gallery::Get().Update();
+					}
+				});
+			}
+			return true;
+		}
+
+		// build mode with Shift held: which blank is being looked at
+		void LookForWheel()
+		{
+			const auto painting = canvas::Aimed(Settings::Get().reach);
+			const auto id = painting && forms::IsBlank(painting.get()) && !forms::IsHeld(painting.get()) ? painting->GetFormID() : 0;
+			if (id && !g_wheel) {
+				static bool told = false;
+				if (!std::exchange(told, true)) {
+					log::info("{:08X}: Shift held in build mode: the wheel makes it bigger or smaller (now {}%)", id, forms::SizeOf(painting.get()));
+				}
+			}
+			g_wheel = menus::Workshop() ? id : 0;
+		}
+
 		struct ActivateSink final : RE::BSTEventSink<RE::TESActivateEvent>
 		{
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent& a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
 			{
-				if (a_event.objectActivated && a_event.actionRef && a_event.actionRef.get() == RE::PlayerCharacter::GetSingleton() &&
+				const bool player = a_event.actionRef && a_event.actionRef.get() == RE::PlayerCharacter::GetSingleton();
+				if (player) {
+					g_activated = ::GetTickCount();
+				}
+				if (a_event.objectActivated && player &&
 					!menus::Workshop() && forms::IsBlank(a_event.objectActivated.get())) {
 					OnGame([id = a_event.objectActivated->GetFormID()]() { Open(RE::TESForm::GetFormByID<RE::TESObjectREFR>(id)); });
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
+
+		// Activate was pressed and the game activated nothing: if it was at a blank in front of you, that's what was meant. (The
+		// glowing lit poster answers the game once and never again.)
+		void NothingActivated()
+		{
+			constexpr float kArm = 220.0f;  // about as far as the game lets you activate things
+			if (const auto painting = canvas::Aimed(kArm); painting && forms::IsBlank(painting.get())) {
+				log::info("{:08X}: opened by the Activate key itself", painting->GetFormID());
+				Open(painting.get());
+			}
+		}
 
 		void KeyPressed()
 		{
@@ -498,6 +597,11 @@ namespace pt::Ui
 		if (!g_window) {
 			g_window = F4SEMenuFramework::AddWindow(RenderWindow, true);
 			log::info("window {}", g_window ? "ready" : "could not be made");
+			if (::GetProcAddress(host, "RegisterInpoutEvent")) {  // (spelled so in the framework)
+				F4SEMenuFramework::AddInputEvent(OnInput);
+			} else {
+				log::info("this F4SE Menu Framework doesn't pass on the mouse wheel: size only in the window");
+			}
 		}
 	}
 
@@ -513,6 +617,7 @@ namespace pt::Ui
 		}
 		g_target = a_painting->GetFormID();
 		g_framed = Gallery::Get().HasFrame(g_target);
+		g_size = forms::IsBlank(a_painting) ? forms::SizeOf(a_painting) : 0;
 		g_fits = look::ShapeOf(Gallery::Get().Aspect(g_target));
 		if (!Gallery::Get().Pictures()) {
 			Gallery::Get().Refresh();
@@ -554,6 +659,28 @@ namespace pt::Ui
 		was = down;
 
 		const DWORD now = ::GetTickCount();
+
+		static DWORD             looked = 0;
+		static std::atomic<bool> looking{ false };
+		const bool shift = owner == ::GetCurrentProcessId() && (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+		if (!shift || !Settings::Get().wheel || open || !menus::Workshop() || menus::Blocking()) {
+			g_wheel = 0;
+		} else if (now - looked >= 80 && !looking.exchange(true)) {
+			looked = now;
+			OnGame([]() {
+				looking = false;
+				LookForWheel();
+			});
+		}
+
+		if (const auto at = g_pressed.load(); at && now - at >= 200) {
+			g_pressed = 0;
+			if (static_cast<std::int32_t>(g_activated.load() - at) < -50 && !open && !menus::Workshop() && !menus::Blocking() &&
+				!F4SEMenuFramework::IsAnyBlockingWindowOpened()) {
+				OnGame(NothingActivated);
+			}
+		}
+
 		if (now - last >= 250 && !queued.exchange(true)) {
 			last = now;
 			OnGame([]() {
