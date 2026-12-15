@@ -21,7 +21,7 @@ namespace pt::Ui
 		std::atomic<int>           g_size{ 0 };         // the target's, in percent; 0: not one of ours, its size isn't ours to change
 		std::atomic<std::uint32_t> g_wheel{ 0 };        // build mode, Shift held: the blank the wheel makes bigger or smaller
 		std::atomic<DWORD>         g_pressed{ 0 };      // when the game's Activate was pressed, until it's been seen to
-		std::atomic<DWORD>         g_activated{ 0 };    // when the player last activated anything
+		std::atomic<DWORD>         g_activated{ 0 };    // when the player last activated anything that isn't a blank
 		std::atomic<look::Shape>   g_fits{ look::Shape::kAny };  // the shape of the target's canvas
 		std::atomic<bool>          g_typing{ false };   // the search box has the keyboard
 		std::atomic<bool>          g_binding{ false };  // the settings page is waiting for a key
@@ -545,19 +545,20 @@ namespace pt::Ui
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent& a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
 			{
 				const bool player = a_event.actionRef && a_event.actionRef.get() == RE::PlayerCharacter::GetSingleton();
-				if (player) {
+				const bool blank = player && a_event.objectActivated && forms::IsBlank(a_event.objectActivated.get());
+				if (player && !blank) {
 					g_activated = ::GetTickCount();
 				}
-				if (a_event.objectActivated && player &&
-					!menus::Workshop() && forms::IsBlank(a_event.objectActivated.get())) {
+				if (blank && !menus::Workshop()) {
+					log::info("{:08X}: activated", a_event.objectActivated->GetFormID());
 					OnGame([id = a_event.objectActivated->GetFormID()]() { Open(RE::TESForm::GetFormByID<RE::TESObjectREFR>(id)); });
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
 
-		// Activate was pressed and the game activated nothing: if it was at a blank in front of you, that's what was meant. (The
-		// glowing lit poster answers the game once and never again.)
+		// Activate was pressed, nothing else was activated and the window isn't open: if there's a blank in front of you, that's
+		// what was meant. (The glowing lit poster only opened it the first time.)
 		void NothingActivated()
 		{
 			constexpr float kArm = 220.0f;  // about as far as the game lets you activate things
