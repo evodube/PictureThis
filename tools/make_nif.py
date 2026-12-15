@@ -4,13 +4,14 @@
     python tools/make_nif.py <folder with the game's files> <Data folder to write to>
 
 The results are in the repo (dist/Data): only needed again after a change here. It wants, from the game's archives, the nifs
-pictureframe01, signframemetalrect01-02, billboardsm01-02, billboardmed01, billboard03, paintingfanhall01, paintingshiphuge01,
+pictureframe01, signframemetalrect01-02, billboardsm01-02, paintingfanhall01, paintingshiphuge01,
 pictureframedesktop01-03 with and without "dirty", and Contraptions' dlc05_posteraframe01 and dlc05_posterbframe01; and the
 materials paintinggeneric_canvasswap.bgsm and dlc05_glowposter01.bgsm.
 
-- Posters and the photo: the canvas of pictureframe01 on its own, in other sizes, with a collision box that fits. (The game's
+- Posters: the canvas of pictureframe01 on its own, in other sizes, with a collision box that fits, and a back. (The game's
   posters have no collision: built in a settlement they couldn't be pointed at again.)
-- Signs, billboards, giant paintings: the game's, with a canvas of their own where the picture goes. All face -y.
+- Signs, billboards, giant paintings: the game's, with a canvas of their own where the picture goes. All face -y. The giant
+  ones are open behind in the game (they're up on a wall there): these have a back.
 - Desk frames: the game's; the dirty ones stand still here (in the game they're loose junk).
 - Lit posters: Contraptions' (the menu's only there with the DLC), empty.
 
@@ -35,7 +36,7 @@ half = lambda v: struct.pack("<e", v)
 # name: (width, height)
 FLAT = {"PosterTheater": (162, 244), "PosterTall": (64, 172), "PosterLarge": (61, 91), "PosterMedium": (52, 68),
         "PosterSmall": (37, 50), "PosterWide": (128, 72), "PosterLandscapeLarge": (91, 61), "PosterLandscapeSmall": (71, 50),
-        "PosterSquareLarge": (96, 96), "PosterSquareSmall": (56, 56), "PhotoSquare": (32, 32)}
+        "PosterSquareLarge": (96, 96), "PosterSquareSmall": (56, 56)}
 
 
 def kids(node):
@@ -145,6 +146,33 @@ def add_canvas(nif, src, w, h, y, z=0.0, material=PAPER):
     set_children(nif.b[0][1], children(nif.b[0][1]) + [n])
 
 
+def add_back(nif, src, lo, hi, y, material=b"Materials\\SetDressing\\CanvasPainting01.BGSM"):
+    """the plain canvas the game's paintings have behind them, from lo to hi (x, z), seen from behind (+y)"""
+    frame = load(src, "pictureframe01")
+    tri, shader = frame.b[11], frame.b[12]
+    textures = frame.b[struct.unpack_from("<i", shader[1], 40)[0]]
+    assert (tri[0], shader[0], textures[0]) == ("BSTriShape", "BSLightingShaderProperty", "BSShaderTextureSet") and len(tri[1]) == 210
+    start = shader_ref(tri[1]) + 8 + 18
+    old = [struct.unpack_from("<3e", tri[1], start + 20 * i) + struct.unpack_from("<2e", tri[1], start + 20 * i + 8) for i in range(4)]
+    # the game's scale: so much of the texture to a unit
+    slope = [[next((a[3 + t] - b[3 + t]) / (a[p] - b[p]) for a in old for b in old if a[p] != b[p] and a[2 - p] == b[2 - p]) for t in (0, 1)] for p in (0, 2)]
+    for i, corner in enumerate(old):
+        x, z = hi[0] if corner[0] > 0 else lo[0], hi[1] if corner[2] > 0 else lo[1]
+        at = start + 20 * i
+        tri[1][at:at + 6] = half(x) + half(y) + half(z)
+        tri[1][at + 8:at + 12] = b"".join(half(x * slope[0][t] + z * slope[1][t]) for t in (0, 1))
+    n = len(nif.b)
+    struct.pack_into("<4f", tri[1], shader_ref(tri[1]) - 4 - 16, (lo[0] + hi[0]) / 2, y, (lo[1] + hi[1]) / 2,
+                     ((hi[0] - lo[0]) ** 2 + (hi[1] - lo[1]) ** 2) ** 0.5 / 2)
+    struct.pack_into("<I", tri[1], 0, string(nif, b"PictureThisBack:0"))
+    struct.pack_into("<i", tri[1], shader_ref(tri[1]), n + 1)
+    struct.pack_into("<I", shader[1], 4, string(nif, material))
+    struct.pack_into("<i", shader[1], 40, n + 2)
+    root_material(nif, shader[1])
+    nif.b += [tri, shader, textures]
+    set_children(nif.b[0][1], children(nif.b[0][1]) + [n])
+
+
 def root_material(nif, shader):
     struct.pack_into("<I", shader, 60, string(nif, b""))  # after the textures' number, the emissive colour and strength
 
@@ -198,6 +226,7 @@ def flat(src, name, w, h):
     nif.str[struct.unpack_from("<I", nif.b[5][1], 0)[0]] = NAME
     tidy(nif)
     rename(nif, "PictureThis" + name)
+    add_back(nif, src, (-w / 2, -h / 2), (w / 2, h / 2), -0.4, PAPER)
     return nif
 
 
@@ -234,12 +263,12 @@ def snap(nif, src):
     root[8 + 4 * extra:8 + 4 * extra] = struct.pack("<i", len(nif.b) - 1)
 
 
-def place(nif, x=0.0, y=0.0, z=0.0, turned=False):
-    """moves the whole model, its collision too: all of it under a node of its own (turned: half a turn about z first)"""
+def place(nif, x=0.0, y=0.0, z=0.0):
+    """moves the whole model, its collision too: all of it under a node of its own"""
     root = nif.b[0][1]
     at = kids(root)[0]
     collision, n = struct.unpack_from("<i", root, at)[0], len(nif.b)
-    turn = (-1, 0, 0, 0, -1, 0, 0, 0, 1) if turned else (1, 0, 0, 0, 1, 0, 0, 0, 1)
+    turn = (1, 0, 0, 0, 1, 0, 0, 0, 1)
     under = children(root)
     nif.b.append(["NiNode", bytearray(struct.pack("<IIiI13fi", string(nif, b"PictureThisPlace"), 0, -1, 14, x, y, z, *turn, 1.0, collision)
                                       + struct.pack(f"<I{len(under)}i", len(under), *under))])
@@ -281,12 +310,6 @@ def main():
         made[f"BillboardSmall{i}"] = nif = load(src, f"billboardsm0{i}")
         add_canvas(nif, src, 497, 248.5, -0.4, 13.37)
         place(nif, y=-12.75, z=344)
-    made["BillboardMedium"] = nif = load(src, "billboardmed01")
-    to_canvas(nif, shape(nif, "BillboardMed01:2"), PAPER)
-    place(nif, z=393.25, turned=True)
-    made["BillboardLarge"] = nif = load(src, "billboard03")
-    to_canvas(nif, shape(nif, "Billboard03:4"), PAPER)
-    place(nif, x=9.25, y=209, z=324)
     made["GiantPainting1"] = nif = load(src, "paintingshiphuge01")
     drop_shapes(nif, [shape(nif, "PaintingShipHuge01:2"), shape(nif, "PaintingShipHuge01:4")])
     add_canvas(nif, src, 518.5, 364.5, -0.5, material=CANVAS)
@@ -295,7 +318,9 @@ def main():
     add_canvas(nif, src, 518.5, 278.5, -0.5, material=CANVAS)
     made["GiantPaintingTorn"] = nif = load(src, "paintingshiphuge01")
     to_canvas(nif, shape(nif, "PaintingShipHuge01:2"))
-    for name in ("GiantPainting1", "GiantPainting2", "GiantPaintingTorn"):
+    for name, lo, hi in (("GiantPainting1", (-266, -186.75), (266, 187.5)), ("GiantPainting2", (-273.25, -152.75), (273.25, 152.75)),
+                         ("GiantPaintingTorn", (-266, -186.75), (266, 187.5))):
+        add_back(made[name], src, lo, hi, 5.27)
         snap(made[name], src)
         place(made[name], y=-5.3)
     for i in (1, 2, 3):

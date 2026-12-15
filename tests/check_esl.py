@@ -17,14 +17,16 @@ while p < len(d):
 assert p == len(d)
 ids = [r[1]["EDID"] for r in R.values()]; assert len(set(ids)) == len(ids)
 acti = {f: r for f, r in R.items() if r[0] == "ACTI"}; cobj = [r for r in R.values() if r[0] == "COBJ"]
-assert len(acti) == len(cobj) == 79 and len({r[1]["MODL"].lower() for r in acti.values()}) == 79
+assert len(acti) == len(cobj) == 76 and len({r[1]["MODL"].lower() for r in acti.values()}) == 76
 assert all(0x1000800 <= f <= 0x1000832 or 0x1000890 <= f <= 0x10008CF for f in acti)  # (src/Forms.h IsBlank)
 assert all(struct.unpack("<I", r[1]["PTRN"])[0] in (0x97648, 0x97649) or R[struct.unpack("<I", r[1]["PTRN"])[0]][0] == "TRNS" for r in R.values() if "PTRN" in r[1])
 own = {r[1]["MODL"][:-1].decode(): struct.unpack("<6h", r[1]["OBND"]) for f, r in acti.items() if f >= 0x1000890}
-assert {m.split("\\")[1] for m in own} == {f for f in os.listdir(nifcheck.FOLDER)} and len(own) == 28
+assert {m.split("\\")[1] for m in own} == {f for f in os.listdir(nifcheck.FOLDER)} and len(own) == 25
 for m, obnd in own.items():  # our models: the bounds are right, and the canvas is there, the right way round and in front
-    bounds, shapes = nifcheck.read(os.path.join(nifcheck.FOLDER, m.split("\\")[1])); c = nifcheck.canvas(shapes)
+    bounds, shapes, behind = nifcheck.read(os.path.join(nifcheck.FOLDER, m.split("\\")[1])); c = nifcheck.canvas(shapes)
     assert m.startswith("PictureThis\\") and bounds == obnd, (m, bounds, obnd); assert c[4] and obnd[1] <= c[3] <= obnd[4], (m, c)
+    if "Poster" in m and "Lit" not in m or "Giant" in m:  # nothing to see through from behind
+        assert behind >= 0.95 * (obnd[3] - obnd[0]) * (obnd[5] - obnd[2]), (m, behind)
 assert {struct.unpack("<I", r[1]["CNAM"])[0] for r in cobj} == set(acti)
 assert all(R[k][0] == "KYWD" for r in cobj for k, in struct.iter_unpack("<I", r[1]["FNAM"])) and all(0x1000800 <= f < 0x1001000 for f in R)
 if len(sys.argv) > 2:  # every model is one of the game's, with the game's bounds
@@ -48,7 +50,7 @@ for menu, items in menus.items():
     assert [(i[0], i[1]) for i in game] == [(n, f"{word} {n + 1}") for n in range(len(game))], (menu, items)
     if "-v" in sys.argv: print(f"{menu}:", ", ".join(f"{i[1]}={i[2][:-4]}" for i in items))
 assert {k: len(v) for k, v in menus.items()} == {"Square (Dirty)": 13, "Square (Clean)": 13, "Landscape (Dirty)": 12, "Landscape (Clean)": 9, "Portrait": 7, "Canvas": 2,
-                                                  "Posters": 10, "Lit Posters": 2, "Photo Frames": 7, "Signs and Billboards": 6}
+                                                  "Posters": 10, "Lit Posters": 2, "Photo Frames": 6, "Signs and Billboards": 4}
 for shape in ("Square", "Landscape"):
     for (_, _, dirty), (_, _, clean) in zip(menus[shape + " (Dirty)"], menus[shape + " (Clean)"]):
         assert dirty == clean.replace("_prewar", "").replace("prewar", "") and "prewar" not in dirty, (dirty, clean)

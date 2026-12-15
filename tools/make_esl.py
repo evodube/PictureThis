@@ -46,8 +46,8 @@ WOOD, STEEL, CLOTH, COPPER, GLASS = 0x0001FAC2, 0x0001FABD, 0x001223C7, 0x0001FA
 CAN_BE_POWERED, POWER_CONNECTION = 0x0003037E, 0x00054BA4
 LIT_COST = [(STEEL, 2), (CLOTH, 1), (COPPER, 1), (GLASS, 1)]  # as Contraptions'
 
-# (menu, name, model, bounds, what it costs, keywords), in form ID order: new ones go at the end. In a menu they're listed
-# as here, after any of BLANKS'.
+# (menu, name, model, bounds, what it costs, keywords), in form ID order: new ones go at the end, and one that's
+# taken out leaves a None behind (its ID may be in someone's save). In a menu they're listed as here, after any of BLANKS'.
 MORE = [
     (POSTERS, "Movie Theater Poster", "PosterTheater", (-81, -1, -122, 81, 0, 122), [(CLOTH, 2)], []),
     (POSTERS, "Tall Poster", "PosterTall", (-32, -1, -86, 32, 0, 86), [(CLOTH, 1)], []),
@@ -67,13 +67,13 @@ MORE = [
     (PHOTOS, "Desk Frame 2 (Clean)", "DeskFrame2Clean", (-10, -4, 0, 10, 4, 24), [(WOOD, 1)], []),
     (PHOTOS, "Desk Frame 3 (Dirty)", "DeskFrame3Dirty", (-10, -4, 0, 10, 4, 24), [(WOOD, 1)], []),
     (PHOTOS, "Desk Frame 3 (Clean)", "DeskFrame3Clean", (-10, -4, 0, 10, 4, 24), [(WOOD, 1)], []),
-    (PHOTOS, "Square Photo", "PhotoSquare", (-16, -1, -16, 16, 0, 16), [(CLOTH, 1)], []),
+    None,  # the square photo, 0.1.9
     (SIGNS, "Metal Sign 1", "SignMetal1", (-103, -5, -55, 103, 0, 55), [(STEEL, 4)], []),
     (SIGNS, "Metal Sign 2", "SignMetal2", (-104, -6, -56, 104, 1, 56), [(STEEL, 4)], []),
     (SIGNS, "Small Billboard 1", "BillboardSmall1", (-251, -16, 0, 251, 16, 497), [(STEEL, 10), (WOOD, 5)], []),
     (SIGNS, "Small Billboard 2", "BillboardSmall2", (-251, -16, 0, 251, 16, 497), [(STEEL, 10), (WOOD, 5)], []),
-    (SIGNS, "Medium Billboard", "BillboardMedium", (-710, -40, 0, 710, 40, 787), [(STEEL, 20), (WOOD, 10)], []),
-    (SIGNS, "Large Billboard", "BillboardLarge", (-794, -42, 0, 794, 41, 819), [(STEEL, 25), (WOOD, 15)], []),
+    None,  # the medium and the large billboard, 0.1.9
+    None,
     (WIDE_DIRTY, "Giant Frame 1", "GiantPainting1", (-266, -8, -187, 266, 0, 188), [(WOOD, 10)], []),
     (WIDE_DIRTY, "Giant Frame 2", "GiantPainting2", (-274, -8, -153, 274, 0, 153), [(WOOD, 10)], []),
     (WIDE_DIRTY, "Giant Frame 3 (Torn)", "GiantPaintingTorn", (-266, -35, -187, 266, 0, 188), [(WOOD, 10)], []),
@@ -195,7 +195,7 @@ def more_blank(i, m):
 
 
 def more_recipe(i, m):
-    before = sum(m[0] in menus for _, _, menus in MENU.values()) + sum(o[0] == m[0] for o in MORE[:i])
+    before = sum(m[0] in menus for _, _, menus in MENU.values()) + sum(o is not None and o[0] == m[0] for o in MORE[:i])
     return record(b"COBJ", OWN | MORE_COBJ + i, sub(b"EDID", zs("workshop_co_PictureThis_" + m[2]))
                   + sub(b"YNAM", u32(0x000196B6)) + sub(b"ZNAM", u32(0x000196BD))
                   + sub(b"FVPA", u32(*(v for part in m[4] for v in part))) + sub(b"DESC", zs(""))
@@ -230,15 +230,15 @@ def build():
     for name, editor_id, keyword, picture, shape, _ in MENUS:
         keywords.append(menu(OWN | keyword, "PictureThisMenu" + editor_id, name))
         if shape == OTHER:
-            first = next(i for i, m in enumerate(MORE) if m[0] == keyword)
+            first = next(i for i, m in enumerate(MORE) if m and m[0] == keyword)
             arts.append(more_art(OWN | picture, f"PictureThisMenu{editor_id}Art", OWN | keyword, first))
             continue
         arts.append(art(OWN | picture, f"PictureThisMenu{editor_id}Art", OWN | keyword, of(keyword)))
     lists = [record(b"FLST", OWN | 0x885, sub(b"EDID", zs("PictureThisMenuList"))
                     + b"".join(sub(b"LNAM", u32(OWN | k)) for k in [0x880] + [m[2] for m in MENUS]))]
-    groups = [(b"KYWD", keywords), (b"TRNS", [framing(i, m) for i, m in enumerate(MORE)]),
-              (b"ACTI", [blank(i, b) for i, b in enumerate(BLANKS)] + [more_blank(i, m) for i, m in enumerate(MORE)]), (b"FLST", lists),
-              (b"ARTO", arts), (b"COBJ", [recipe(i, b) for i, b in enumerate(BLANKS)] + [more_recipe(i, m) for i, m in enumerate(MORE)])]
+    groups = [(b"KYWD", keywords), (b"TRNS", [framing(i, m) for i, m in enumerate(MORE) if m]),
+              (b"ACTI", [blank(i, b) for i, b in enumerate(BLANKS)] + [more_blank(i, m) for i, m in enumerate(MORE) if m]), (b"FLST", lists),
+              (b"ARTO", arts), (b"COBJ", [recipe(i, b) for i, b in enumerate(BLANKS)] + [more_recipe(i, m) for i, m in enumerate(MORE) if m])]
     count = sum(len(r) for _, r in groups) + len(groups)
     header = record(b"TES4", 0, sub(b"HEDR", struct.pack("<fiI", 1.0, count, 0x960)) + sub(b"CNAM", zs("evodube"))
                     + sub(b"SNAM", zs("Picture This: put your own pictures on paintings in your settlements"))
@@ -251,4 +251,4 @@ if __name__ == "__main__":
     data = build()
     with open(out, "wb") as f:
         f.write(data)
-    print(f"wrote {out}: {len(BLANKS) + len(MORE)} blanks, {len(data)} bytes")
+    print(f"wrote {out}: {len(BLANKS) + sum(m is not None for m in MORE)} blanks, {len(data)} bytes")

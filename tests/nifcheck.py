@@ -14,10 +14,11 @@ def transform(b, at):
 
 
 def read(path):
-    """(bounds, {shape name: (material, aspect, (u0, v0, u1, v1), y of its front)}, the collision's parent is right)"""
+    """(bounds, {shape name: (material, aspect, (u0, v0, u1, v1), y of its front)}, how much of it faces backwards)"""
     data = open(path, "rb").read(); nif = Nif(data); assert nif.write() == data
-    strings = len(nif.str); points, shapes, seen = [], {}, set()
+    strings = len(nif.str); points, shapes, seen, behind = [], {}, set(), 0.0
     def node(i, chain, depth=0):
+        nonlocal behind
         assert i not in seen and depth < 8; seen.add(i)
         kind, b = nif.b[i]; name, extra = struct.unpack_from("<II", b, 0); assert name < strings
         for r, in struct.iter_unpack("<i", bytes(b[8:8 + 4 * extra])): assert "Extra" in nif.b[r][0] or nif.b[r][0] in ("BSXFlags", "BSConnectPoint::Parents"), nif.b[r][0]
@@ -47,6 +48,7 @@ def read(path):
         for t in struct.iter_unpack("<3H", bytes(b[at + verts * stride:at + size])):
             a, c, d = (P[k] for k in t); e = [c[k] - a[k] for k in range(3)]; f = [d[k] - a[k] for k in range(3)]
             n = (e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]); l = math.hypot(*n)
+            if l > 1e-5 and n[1] >= 0.8 * l: behind += l / 2
             if l > 1e-5 and n[1] <= -0.8 * l: front += [P[k] for k in t]; uvs += [UV[k] for k in t]; area += l / 2
         m = struct.unpack_from("<i", nif.b[shader][1], 4)[0]
         if front:
@@ -58,7 +60,7 @@ def read(path):
             shapes[nif.str[name].decode()] = (nif.s_(m), (hi[0] - lo[0]) / (hi[2] - lo[2]), (min(u[0] for u in uvs), min(u[1] for u in uvs), max(u[0] for u in uvs), max(u[1] for u in uvs)), lo[1], right_way, area, sphere)
     node(0, [])
     r = lambda v, up: int(math.ceil(v - 0.05) if up else math.floor(v + 0.05))
-    return tuple(r(min(p[k] for p in points), False) for k in range(3)) + tuple(r(max(p[k] for p in points), True) for k in range(3)), shapes
+    return tuple(r(min(p[k] for p in points), False) for k in range(3)) + tuple(r(max(p[k] for p in points), True) for k in range(3)), shapes, behind
 
 
 def canvas(shapes):
@@ -69,5 +71,5 @@ def canvas(shapes):
 
 if __name__ == "__main__":
     for f in sorted(glob.glob(os.path.join(sys.argv[1] if len(sys.argv) > 1 else FOLDER, "*.nif"))):
-        bounds, shapes = read(f); c = canvas(shapes)
-        print(f"{os.path.basename(f)[:-4]:20} {str(bounds):38} shape {c[1]:.3f} uv {[round(x, 2) for x in c[2]]} y {c[3]:.2f} {'ok' if c[4] else 'TURNED'} {c[0]}")
+        bounds, shapes, behind = read(f); c = canvas(shapes)
+        print(f"{os.path.basename(f)[:-4]:20} {str(bounds):38} shape {c[1]:.3f} uv {[round(x, 2) for x in c[2]]} y {c[3]:.2f} {'ok' if c[4] else 'TURNED'} back {behind / ((bounds[3] - bounds[0]) * (bounds[5] - bounds[2])):.0%} {c[0]}")
