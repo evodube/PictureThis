@@ -8,6 +8,7 @@ press **P** (or activate it), and choose a picture. No Creation Kit, no DDS file
   Each holds its own picture, however many you build.
 - The game's own paintings of the same models work too, wherever they stand as objects of their own.
 - PNG, JPG and WEBP (stills), in `Data\PictureThis` or any folder you name in the INI.
+- Give each one a name of its own: that's what it says when you look at it.
 - The wooden frames come in ten more finishes (ash to ebony, black, white), chosen next to the picture.
 - Sorted by shape by themselves (square, landscape, portrait), in every folder: the ones that fit the frame come first.
 - Fill, whole picture or stretch; quarter turns for paintings hung on their side.

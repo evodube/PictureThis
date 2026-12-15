@@ -13,11 +13,14 @@ namespace pt
 {
 	struct Hung
 	{
-		std::wstring picture;    // empty: only its frame's been changed
+		std::wstring picture;    // empty: only its frame or its name's been changed
 		bake::Fit    fit{ bake::Fit::kFill };
 		std::uint8_t turn{ 0 };   // quarter turns clockwise
 		std::uint8_t frame{ 0 };  // its finish: a place in frames::kFinishes
 		std::uint32_t base{ 0 };  // the painting's base form: another object that later gets its ID isn't given its picture
+		std::string   name{};     // what the player calls it. Empty: what it's called in the build menu
+
+		[[nodiscard]] bool Nothing() const { return picture.empty() && !frame && name.empty(); }
 	};
 
 	class Gallery
@@ -31,6 +34,7 @@ namespace pt
 		void Change(std::uint32_t a_ref, std::optional<bake::Fit> a_fit, int a_turnBy);
 		void TakeDown(std::uint32_t a_ref);
 		void SetFrame(std::uint32_t a_ref, int a_finish);
+		void SetName(std::uint32_t a_ref, std::string a_name);
 		[[nodiscard]] float Aspect(std::uint32_t a_ref);   // its canvas, width / height (0: can't tell)
 		[[nodiscard]] bool HasFrame(std::uint32_t a_ref);  // one that can have another finish
 		void Remake();    // the size setting changed

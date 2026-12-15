@@ -26,6 +26,7 @@ namespace pt::Ui
 
 		// the window's own (render thread)
 		char        g_search[128]{};
+		char        g_name[96]{};
 		std::string g_folder{ "\1" };  // "\1" = all
 		look::Shape g_shape{ look::Shape::kAny };  // ...and in it, only these
 		float       g_tile = 150.0f;
@@ -256,11 +257,21 @@ namespace pt::Ui
 					Dim(T("window.blank"));
 				}
 				SetNextItemWidth(Room().x * 0.4f);
+				const auto rename = [](const std::string& a_name) {
+					// (cut between letters, never inside one)
+					auto n = std::min(a_name.size(), sizeof(g_name) - 1);
+					while (n < a_name.size() && n > 0 && (static_cast<unsigned char>(a_name[n]) & 0xC0) == 0x80) {
+						--n;
+					}
+					std::memcpy(g_name, a_name.data(), n);
+					g_name[n] = '\0';
+				};
 				if (fresh) {
 					g_search[0] = '\0';
+					rename(now ? now->name : std::string());
 				}
 				InputTextWithHint("##search", T("window.search"), g_search, sizeof(g_search));
-				g_typing = IsItemActive();
+				bool typing = IsItemActive();
 				SameLine();
 				if (Button(T("window.refresh"))) {
 					gallery.Refresh();
@@ -271,7 +282,7 @@ namespace pt::Ui
 					Dim(all->size() == 1 ? T("window.count.one") : F("window.count.other", { { "n", std::to_string(all->size()) } }).c_str());
 				}
 
-				const float bottom = GetFrameHeightWithSpacing() * 2.0f + 6.0f;
+				const float bottom = GetFrameHeightWithSpacing() * 3.0f + 6.0f;
 				if (!all || all->empty()) {
 					if (BeginChild("##none", { 0.0f, -bottom }, ImGuiChildFlags_Border)) {
 						if (all) {
@@ -285,6 +296,23 @@ namespace pt::Ui
 				} else {
 					Pictures(*all, now, target, bottom);
 				}
+
+				const auto call = [target]() { OnGame([target, name = std::string(g_name)]() { Gallery::Get().SetName(target, name); }); };
+				SetNextItemWidth(Room().x * 0.4f);
+				InputTextWithHint(T("picture.name"), T("picture.name.hint"), g_name, sizeof(g_name));
+				typing |= IsItemActive();
+				g_typing = typing;
+				if (IsItemDeactivatedAfterEdit()) {
+					call();
+				}
+				Tip(T("picture.name.tip"));
+				SameLine();
+				BeginDisabled(!hung);
+				if (Button(T("picture.name.same"))) {
+					rename(Narrow(std::filesystem::path(now->picture).stem().wstring()));
+					call();
+				}
+				EndDisabled();
 
 				const bool framed = g_framed;
 				BeginDisabled(!framed);
@@ -324,6 +352,9 @@ namespace pt::Ui
 				SameLine();
 				if (Button(T("window.close")) || (!fresh && IsKeyPressed(ImGuiKey_Escape, false))) {
 					open = false;
+				}
+				if (!open && !fresh) {
+					call();  // (closed with the name still being typed)
 				}
 			}
 			End();

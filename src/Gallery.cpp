@@ -27,6 +27,19 @@ namespace pt
 			return base ? base->GetFormID() : 0;
 		}
 
+		// The name the game shows when you look at it. It's kept on the object itself.
+		void Call(RE::TESObjectREFR* a_ref, const char* a_name)
+		{
+			if (!a_ref->extraList) {
+				a_ref->extraList.reset(new RE::ExtraDataList());
+			}
+			const auto* text = a_ref->extraList->GetByType<RE::ExtraTextDisplayData>();
+			const char* now = text ? text->displayName.c_str() : nullptr;
+			if (!now || std::strcmp(now, a_name) != 0) {
+				a_ref->extraList->SetOverrideName(a_name);
+			}
+		}
+
 		std::string NameOf(const std::wstring& a_picture) { return Narrow(std::filesystem::path(a_picture).filename().wstring()); }
 
 		std::string KeyOf(const Hung& a_hung, const canvas::Found& a_found)
@@ -95,6 +108,9 @@ namespace pt
 			if (live == _live.end()) {
 				live = _live.emplace(id, Live{}).first;
 				live->second.root.reset(ref->Get3D());
+			}
+			if (!h.name.empty()) {
+				Call(ref, h.name.c_str());
 			}
 			auto& l = live->second;
 			if (!h.picture.empty()) {
@@ -209,7 +225,7 @@ namespace pt
 			}
 			it->second.picture.clear();
 			it->second.turn = 0;
-			if (!it->second.frame) {
+			if (it->second.Nothing()) {
 				_hung.erase(it);
 			}
 			++_edits;
@@ -232,13 +248,48 @@ namespace pt
 			auto&            h = _hung[a_ref];
 			h.frame = static_cast<std::uint8_t>(a_finish);
 			h.base = BaseOf(ref);
-			if (!h.frame && h.picture.empty()) {
+			if (h.Nothing()) {
 				_hung.erase(a_ref);
 			}
 			++_edits;
 		}
 		if (auto it = _live.find(a_ref); it != _live.end()) {
 			Clear(it->second.frame);
+		}
+		Update();
+	}
+
+	void Gallery::SetName(std::uint32_t a_ref, std::string a_name)
+	{
+		auto* ref = RefOf(a_ref);
+		if (!ref || !canvas::IsPainting(ref)) {
+			return;
+		}
+		const auto first = a_name.find_first_not_of(' ');
+		a_name = first == std::string::npos ? "" : a_name.substr(first, a_name.find_last_not_of(' ') - first + 1);
+		bool had = false;
+		{
+			std::scoped_lock lock(_lock);
+			auto&            h = _hung[a_ref];
+			if (h.name == a_name) {
+				if (h.Nothing()) {
+					_hung.erase(a_ref);
+				}
+				return;
+			}
+			had = !h.name.empty();
+			h.name = a_name;
+			h.base = BaseOf(ref);
+			if (h.Nothing()) {
+				_hung.erase(a_ref);
+			}
+			++_edits;
+		}
+		log::info("{:08X}: called '{}'", a_ref, a_name);
+		if (a_name.empty() && had) {
+			auto*      base = ref->GetObjectReference();
+			const auto own = base ? std::string(RE::TESFullName::GetFullName(*base)) : std::string();
+			Call(ref, own.c_str());
 		}
 		Update();
 	}
@@ -439,7 +490,7 @@ namespace pt
 	void Gallery::Save(const F4SE::SerializationInterface* a_intfc)
 	{
 		std::scoped_lock lock(_lock);
-		if (!a_intfc->OpenRecord(kRecord, 2)) {
+		if (!a_intfc->OpenRecord(kRecord, 3)) {
 			return;
 		}
 		a_intfc->WriteRecordData(static_cast<std::uint32_t>(_hung.size()));
@@ -454,6 +505,10 @@ namespace pt
 			if (!name.empty()) {
 				a_intfc->WriteRecordData(name.data(), static_cast<std::uint32_t>(name.size()));
 			}
+			a_intfc->WriteRecordData(static_cast<std::uint16_t>(h.name.size()));  // (since version 3)
+			if (!h.name.empty()) {
+				a_intfc->WriteRecordData(h.name.data(), static_cast<std::uint32_t>(h.name.size()));
+			}
 		}
 		log::info("saved {} pictures", _hung.size());
 	}
@@ -463,7 +518,7 @@ namespace pt
 		std::map<std::uint32_t, Hung> read;
 		std::uint32_t                 type = 0, version = 0, length = 0;
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
-			if (type != kRecord || version < 1 || version > 2) {
+			if (type != kRecord || version < 1 || version > 3) {
 				continue;
 			}
 			std::uint32_t count = 0;
@@ -481,13 +536,23 @@ namespace pt
 				if (size && a_intfc->ReadRecordData(name.data(), size) != size) {
 					break;
 				}
+				std::string called;
+				if (version > 2) {
+					if (a_intfc->ReadRecordData(size) != sizeof(size)) {
+						break;
+					}
+					called.resize(size);
+					if (size && a_intfc->ReadRecordData(called.data(), size) != size) {
+						break;
+					}
+				}
 				const auto now = a_intfc->ResolveFormID(id);
 				const auto nowBase = a_intfc->ResolveFormID(base);
 				if (frame >= frames::kCount) {
 					frame = 0;
 				}
-				if (now && nowBase && (frame || !name.empty())) {
-					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), frame, *nowBase };
+				if (now && nowBase && (frame || !name.empty() || !called.empty())) {
+					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), frame, *nowBase, std::move(called) };
 				}
 			}
 		}
