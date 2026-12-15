@@ -157,8 +157,9 @@ namespace pt::Ui
 					PushID(a_folder.c_str());
 					const bool here = g_folder == a_folder;
 					if (Selectable(a_name, here && g_shape == Shape::kAny)) {
+						// another folder: what fits in there; the open one: all of it
+						g_shape = here ? Shape::kAny : g_fits.load();
 						g_folder = a_folder;
-						g_shape = Shape::kAny;
 					}
 					if (here) {
 						Indent();
@@ -272,6 +273,7 @@ namespace pt::Ui
 				};
 				if (fresh) {
 					g_search[0] = '\0';
+					g_shape = g_fits;  // the pictures that fit this one (the folder has none: all of it, see Pictures)
 					rename(now ? now->name : std::string());
 				}
 				InputTextWithHint("##search", T("window.search"), g_search, sizeof(g_search));
@@ -619,7 +621,10 @@ namespace pt::Ui
 		g_target = a_painting->GetFormID();
 		g_framed = Gallery::Get().HasFrame(g_target);
 		g_size = forms::IsBlank(a_painting) ? forms::SizeOf(a_painting) : 0;
-		g_fits = look::ShapeOf(Gallery::Get().Aspect(g_target));
+		const float aspect = Gallery::Get().Aspect(g_target);
+		g_fits = look::ShapeOf(aspect);
+		log::info("{:08X}: opened, its canvas {:.2f} wide for 1 high: {}", g_target.load(), aspect,
+			std::array{ "any", "square", "landscape", "portrait" }[static_cast<std::size_t>(g_fits.load())]);
 		if (!Gallery::Get().Pictures()) {
 			Gallery::Get().Refresh();
 		}

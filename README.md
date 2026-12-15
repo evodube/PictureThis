@@ -11,7 +11,7 @@ press **P** (or activate it), and choose a picture. No Creation Kit, no DDS file
 - Any size from 25% to 400%: Shift and the mouse wheel in build mode, or the slider in the window.
 - Give each one a name of its own: that's what it says when you look at it.
 - The wooden frames come in ten more finishes (ash to ebony, black, white), chosen next to the picture.
-- Sorted by shape by themselves (square, landscape, portrait), in every folder: the ones that fit the frame come first.
+- Sorted by shape by themselves (square, landscape, portrait), in every folder: the window opens on the ones that fit the frame.
 - Fill, whole picture or stretch; quarter turns for paintings hung on their side.
 - Kept with the save. Pictures are only in video memory while their painting is loaded.
 
