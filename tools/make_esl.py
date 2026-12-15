@@ -7,8 +7,8 @@ Form IDs (src/Forms.h expects the lists and keywords; never renumber a blank, th
     xx000800+  ACTI PictureThisBlank_<model>      the blanks, in BLANKS' order (activate: "Choose picture")
     xx000840+  COBJ workshop_co_PictureThis_...   their recipes, the same order
     xx000880   KYWD PictureThisMenu               Decorations > Picture This
-    xx000881-4 KYWD PictureThisMenu<shape>        its Square, Landscape, Portrait and Canvas
-    xx000885   FLST PictureThisMenuList           [880, 881, 882, 883, 884]: the plugin puts it in the Decorations menu
+    xx000881+  KYWD PictureThisMenu...            its menus: see MENUS
+    xx000885   FLST PictureThisMenuList           [880, then the menus in order]: the plugin puts it in the Decorations menu
                                                   (no list of the game's is overridden here)
     xx000886+  ARTO the menus' pictures
 
@@ -26,7 +26,12 @@ MUSEUM, HOUSE, RUIN = "SetDressing\\ConcMuseum\\", "SetDressing\\PlayerHouse\\",
 SMALL_PREVIEW, WIDE_PREVIEW = 0x00097648, 0x00097649  # TRNS of the vanilla build menu's paintings
 
 SQUARE, LANDSCAPE, PORTRAIT, CANVAS = range(4)
-SHAPES = ["Square", "Landscape", "Portrait", "Canvas"]
+
+# (name, editor ID, its keyword, its picture's ARTO, shape, the clean ones?: None = the shape isn't split), as listed in game
+MENUS = [("Square (Dirty)", "Square", 0x881, 0x887, SQUARE, False), ("Square (Clean)", "SquareClean", 0x88B, 0x88D, SQUARE, True),
+         ("Landscape (Dirty)", "Landscape", 0x882, 0x888, LANDSCAPE, False),
+         ("Landscape (Clean)", "LandscapeClean", 0x88C, 0x88E, LANDSCAPE, True),
+         ("Portrait", "Portrait", 0x883, 0x889, PORTRAIT, None), ("Canvas", "Canvas", 0x884, 0x88A, CANVAS, None)]
 
 
 def _blanks():
@@ -62,8 +67,8 @@ def edid(model):
 
 
 def _menu(blanks):
-    """{form ID index: (name, place in its menu)}. In each shape: Frame 1 (Dirty), Frame 1 (Clean), Frame 2 (Dirty)...,
-    the biggest first; a frame the game has only one model of is just Frame 8."""
+    """{form ID index: (name, place in its menus, [their keywords])}. Frame 1, Frame 2..., the biggest first; a frame's dirty
+    and clean ones have the same number, and one the game has only one model of is in both menus."""
     out = {}
     for shape in range(4):
         pairs = {}
@@ -71,12 +76,10 @@ def _menu(blanks):
             if s == shape:
                 pairs.setdefault(edid(model).lower().removesuffix("prewar"), []).append((clean, i, x * z))
         order = sorted(pairs.values(), key=lambda p: (len(p) == 1, -p[0][2]))  # (those with both first; sorted keeps ties as listed)
-        place = 0
-        for n, pair in enumerate(order, 1):
-            for clean, i, _ in sorted(pair):
-                name = f"Frame {n}" if shape != CANVAS else f"Canvas {n}"
-                out[i] = (name + (f" ({'Clean' if clean else 'Dirty'})" if len(pair) == 2 else ""), place)
-                place += 1
+        for n, pair in enumerate(order):
+            for clean, i, _ in pair:
+                menus = [m[2] for m in MENUS if m[4] == shape and (m[5] is None or len(pair) == 1 or m[5] == clean)]
+                out[i] = (f"{'Canvas' if shape == CANVAS else 'Frame'} {n + 1}", n, menus)
     return out
 
 
@@ -122,7 +125,7 @@ def recipe(i, b):
                   + sub(b"YNAM", u32(0x000196B6)) + sub(b"ZNAM", u32(0x000196BD))
                   + sub(b"FVPA", u32(0x0001FAC2, 5)) + sub(b"DESC", zs(""))
                   + sub(b"CNAM", u32(OWN | 0x800 + i)) + sub(b"BNAM", u32(0x0008280B))
-                  + sub(b"FNAM", u32(OWN | 0x881 + b[0])) + sub(b"INTV", struct.pack("<HH", 1, MENU[i][1])))
+                  + sub(b"FNAM", u32(*(OWN | k for k in MENU[i][2]))) + sub(b"INTV", struct.pack("<HH", 1, MENU[i][1])))
 
 
 def menu(form_id, editor_id, name):
@@ -139,14 +142,14 @@ def art(form_id, editor_id, keyword, b):
 
 
 def build():
-    first = [next(b for b in BLANKS if b[0] == s) for s in range(4)]
+    of = lambda keyword: next(b for i, b in enumerate(BLANKS) if keyword in MENU[i][2] and MENU[i][1] == 0)
     keywords = [menu(OWN | 0x880, "PictureThisMenu", "Picture This")]
-    arts = [art(OWN | 0x886, "PictureThisMenuArt", OWN | 0x880, first[LANDSCAPE])]
-    for s, shape in enumerate(SHAPES):
-        keywords.append(menu(OWN | 0x881 + s, "PictureThisMenu" + shape, shape))
-        arts.append(art(OWN | 0x887 + s, f"PictureThisMenu{shape}Art", OWN | 0x881 + s, first[s]))
+    arts = [art(OWN | 0x886, "PictureThisMenuArt", OWN | 0x880, of(0x882))]
+    for name, editor_id, keyword, picture, _, _ in MENUS:
+        keywords.append(menu(OWN | keyword, "PictureThisMenu" + editor_id, name))
+        arts.append(art(OWN | picture, f"PictureThisMenu{editor_id}Art", OWN | keyword, of(keyword)))
     lists = [record(b"FLST", OWN | 0x885, sub(b"EDID", zs("PictureThisMenuList"))
-                    + b"".join(sub(b"LNAM", u32(OWN | 0x880 + i)) for i in range(5)))]
+                    + b"".join(sub(b"LNAM", u32(OWN | k)) for k in [0x880] + [m[2] for m in MENUS]))]
     groups = [(b"KYWD", keywords), (b"ACTI", [blank(i, b) for i, b in enumerate(BLANKS)]), (b"FLST", lists),
               (b"ARTO", arts), (b"COBJ", [recipe(i, b) for i, b in enumerate(BLANKS)])]
     count = sum(len(r) for _, r in groups) + len(groups)
