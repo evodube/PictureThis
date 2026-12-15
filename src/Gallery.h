@@ -31,6 +31,7 @@ namespace pt
 		void Change(std::uint32_t a_ref, std::optional<bake::Fit> a_fit, int a_turnBy);
 		void TakeDown(std::uint32_t a_ref);
 		void SetFrame(std::uint32_t a_ref, int a_finish);
+		[[nodiscard]] float Aspect(std::uint32_t a_ref);   // its canvas, width / height (0: can't tell)
 		[[nodiscard]] bool HasFrame(std::uint32_t a_ref);  // one that can have another finish
 		void Remake();    // the size setting changed
 		void Retry();     // the ones that couldn't be shown: maybe they can now

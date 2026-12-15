@@ -18,6 +18,7 @@ namespace pt::Ui
 		MENU_WINDOW                g_window{ nullptr };
 		std::atomic<std::uint32_t> g_target{ 0 };
 		std::atomic<bool>          g_framed{ false };   // the target's frame can have another finish
+		std::atomic<look::Shape>   g_fits{ look::Shape::kAny };  // the shape of the target's canvas
 		std::atomic<bool>          g_typing{ false };   // the search box has the keyboard
 		std::atomic<bool>          g_binding{ false };  // the settings page is waiting for a key
 		std::atomic<DWORD>         g_pageAt{ 0 };       // ...and when that page was last drawn (closed halfway: not waiting any more)
@@ -25,7 +26,8 @@ namespace pt::Ui
 
 		// the window's own (render thread)
 		char        g_search[128]{};
-		std::string g_folder;  // "\1" = all
+		std::string g_folder{ "\1" };  // "\1" = all
+		look::Shape g_shape{ look::Shape::kAny };  // ...and in it, only these
 		float       g_tile = 150.0f;
 
 		void OnGame(std::function<void()> a_fn) { tasks::Post(std::move(a_fn)); }
@@ -126,32 +128,69 @@ namespace pt::Ui
 				}
 			}
 			const bool some = folders.size() > 1 || (folders.size() == 1 && !folders[0].empty());
+			using look::Shape;
+			static constexpr std::array<std::pair<Shape, const char*>, 3> kShapes{ {
+				{ Shape::kSquare, "window.square" },
+				{ Shape::kLandscape, "window.landscape" },
+				{ Shape::kPortrait, "window.portrait" },
+			} };
 			if (g_folder != "\1" && std::ranges::find(folders, g_folder) == folders.end()) {
 				g_folder = "\1";
 			}
-			if (some) {
-				if (BeginChild("##folders", { Room().x * 0.2f, -a_bottom }, ImGuiChildFlags_Border)) {
-					if (Selectable(T("window.all"), g_folder == "\1")) {
-						g_folder = "\1";
+			std::array<int, 4> counts{};  // what's in the folder that's open, by shape
+			for (const auto& p : a_all) {
+				if (g_folder == "\1" || p.folder == g_folder) {
+					++counts[static_cast<std::size_t>(p.shape)];
+				}
+			}
+			if (g_shape != Shape::kAny && counts[static_cast<std::size_t>(g_shape)] == 0) {
+				g_shape = Shape::kAny;
+			}
+			if (BeginChild("##folders", { Room().x * 0.2f, -a_bottom }, ImGuiChildFlags_Border)) {
+				// a folder, and under the open one its pictures by shape
+				const auto line = [&](const std::string& a_folder, const char* a_name) {
+					PushID(a_folder.c_str());
+					const bool here = g_folder == a_folder;
+					if (Selectable(a_name, here && g_shape == Shape::kAny)) {
+						g_folder = a_folder;
+						g_shape = Shape::kAny;
 					}
-					for (const auto& f : folders) {
-						PushID(f.c_str());
-						if (Selectable(f.empty() ? T("window.top") : f.c_str(), g_folder == f)) {
-							g_folder = f;
+					if (here) {
+						Indent();
+						for (const auto& [shape, name] : kShapes) {
+							if (const int n = counts[static_cast<std::size_t>(shape)]; n > 0) {
+								if (Selectable(std::format("{} ({})###{}", T(name), n, name).c_str(), g_shape == shape)) {
+									g_shape = shape;
+								}
+							}
 						}
-						PopID();
+						Unindent();
+					}
+					PopID();
+				};
+				line("\1", T("window.all"));
+				if (some) {
+					for (const auto& f : folders) {
+						line(f, f.empty() ? T("window.top") : f.c_str());
 					}
 				}
-				EndChild();
-				SameLine();
 			}
+			EndChild();
+			SameLine();
 			if (BeginChild("##pictures", { 0.0f, -a_bottom }, ImGuiChildFlags_Border)) {
 				const auto                         find = LowerW(Widen(g_search));
 				std::vector<const files::Picture*> shown;
 				for (const auto& p : a_all) {
-					if ((g_folder == "\1" || p.folder == g_folder) && (find.empty() || LowerW(p.path).find(find) != std::wstring::npos)) {
+					if ((g_folder == "\1" || p.folder == g_folder) && (g_shape == Shape::kAny || p.shape == g_shape) && (find.empty() || LowerW(p.path).find(find) != std::wstring::npos)) {
 						shown.push_back(&p);
 					}
+				}
+				if (g_shape == Shape::kAny) {
+					// by shape, the ones that fit this frame first (those it couldn't tell, last)
+					const auto place = [fits = g_fits.load()](const files::Picture* a_p) {
+						return a_p->shape == Shape::kAny ? 9 : a_p->shape == fits ? 0 : static_cast<int>(a_p->shape);
+					};
+					std::ranges::stable_sort(shown, {}, place);
 				}
 				if (shown.empty()) {
 					Dim(T("window.nomatch"));
@@ -443,6 +482,7 @@ namespace pt::Ui
 		}
 		g_target = a_painting->GetFormID();
 		g_framed = Gallery::Get().HasFrame(g_target);
+		g_fits = look::ShapeOf(Gallery::Get().Aspect(g_target));
 		if (!Gallery::Get().Pictures()) {
 			Gallery::Get().Refresh();
 		}

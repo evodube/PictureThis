@@ -243,6 +243,19 @@ namespace pt
 		Update();
 	}
 
+	float Gallery::Aspect(std::uint32_t a_ref)
+	{
+		const RE::BSGeometry* frame = nullptr;
+		if (const auto it = _live.find(a_ref); it != _live.end()) {
+			if (it->second.canvas.slot >= 0) {
+				return it->second.canvas.found.shape.aspect;
+			}
+			frame = it->second.frame.binding.geometry.get();
+		}
+		const auto found = canvas::Find(RefOf(a_ref), frame);
+		return found ? found->shape.aspect : 0.0f;
+	}
+
 	bool Gallery::HasFrame(std::uint32_t a_ref)
 	{
 		if (const auto it = _live.find(a_ref); it != _live.end() && it->second.frame.binding.bound) {

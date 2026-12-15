@@ -147,6 +147,40 @@ namespace pt::files
 		}
 	}
 
+	namespace
+	{
+		// a_file: where it was listed, a_picture: its path in the pictures' folder. Each file's only looked into once, unless
+		// it's changed.
+		look::Shape ShapeOf(const fs::path& a_file, const std::wstring& a_picture)
+		{
+			struct Known
+			{
+				fs::file_time_type when;
+				look::Shape        shape;
+			};
+			static std::map<std::wstring, Known> known;
+			std::error_code                      ec;
+			const auto                           when = fs::last_write_time(a_file, ec);
+			if (const auto it = known.find(a_picture); !ec && it != known.end() && it->second.when == when) {
+				return it->second.shape;
+			}
+			std::ifstream in(a_file, std::ios::binary);
+			if (!in) {
+				in.clear();
+				in.open(Locate(a_picture), std::ios::binary);
+			}
+			int  w = 0, h = 0;
+			auto shape = look::Shape::kAny;
+			if (in && look::SizeOf(in, w, h)) {
+				shape = look::ShapeOf(static_cast<float>(w) / static_cast<float>(h));
+				if (!ec) {
+					known[a_picture] = { when, shape };
+				}
+			}
+			return shape;
+		}
+	}
+
 	std::vector<Picture> List()
 	{
 		std::vector<Picture>   out;
@@ -160,7 +194,7 @@ namespace pt::files
 				}
 				const auto path = file.lexically_relative(root);
 				if (seen.insert(LowerW(path.wstring())).second) {
-					out.push_back({ path.wstring(), Narrow(path.stem().wstring()), Narrow(path.parent_path().wstring()) });
+					out.push_back({ path.wstring(), Narrow(path.stem().wstring()), Narrow(path.parent_path().wstring()), ShapeOf(file, path.wstring()) });
 				}
 			}
 			log::info("'{}': {} pictures{}", Narrow(root.wstring()), out.size() - before, before ? " more" : "");

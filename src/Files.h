@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Bake.h"
+#include "Look.h"
 
 // The pictures' folder, and reading a picture. All of it off the game's threads.
 namespace pt::files
@@ -10,9 +11,10 @@ namespace pt::files
 		std::wstring path;    // inside the pictures' folder: "Pin-ups\beach.jpg" (what a save remembers)
 		std::string  name;    // "beach"
 		std::string  folder;  // "Pin-ups" ("" = not in one)
+		look::Shape  shape{ look::Shape::kAny };
 	};
 
-	[[nodiscard]] std::vector<Picture> List();
+	[[nodiscard]] std::vector<Picture> List();  // our picture thread only
 
 	// the file itself: wherever it can really be opened
 	[[nodiscard]] std::filesystem::path Locate(const std::wstring& a_picture);

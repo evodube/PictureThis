@@ -1,6 +1,7 @@
 #include "../src/Bake.h"
 #include "../src/Frames.h"
 #include "../src/LangFile.h"
+#include "../src/Look.h"
 #include "../src/Walk.h"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <sstream>
 
 using namespace pt;
 
@@ -125,6 +127,28 @@ int main()
 	}
 	CHECK(frames::KindOf("textures/setdressing/woodframes01_d.dds") == Kind::kWood && frames::KindOf("setdressing\\prewarwoodframes01_d.dds") == Kind::kWood);
 	CHECK(frames::KindOf("setdressing/paintingcanvas01_d.dds") == Kind::kNone && frames::KindOf("") == Kind::kNone && frames::FileOf(Kind::kNone, 3).empty());
+
+	// a picture's size from its first bytes
+	using look::Shape;
+	CHECK(look::ShapeOf(1.0f) == Shape::kSquare && look::ShapeOf(1.5f) == Shape::kLandscape && look::ShapeOf(0.667f) == Shape::kPortrait && look::ShapeOf(0.0f) == Shape::kAny);
+	for (const auto* f : { "a.png", "a.jpg", "progressive.jpg", "a.webp", "lossless.webp", "alpha.webp" }) {
+		std::ifstream in(std::string("tests/pictures/") + f, std::ios::binary);
+		int           w = 0, h = 0;
+		CHECK(look::SizeOf(in, w, h) && w == 60 && h == 40);
+	}
+	{
+		std::ifstream in("tests/pictures/onitsside.jpg", std::ios::binary);
+		int           w = 0, h = 0;
+		CHECK(look::SizeOf(in, w, h) && w == 40 && h == 60);
+		std::ifstream     whole("tests/pictures/onitsside.jpg", std::ios::binary);
+		const std::string bytes((std::istreambuf_iterator<char>(whole)), std::istreambuf_iterator<char>());
+		for (std::size_t n = 0; n < bytes.size(); n += 3) {  // cut short anywhere: no size, or the right one
+			std::istringstream cut(bytes.substr(0, n));
+			CHECK(!look::SizeOf(cut, w, h) || (w == 40 && h == 60));
+		}
+		std::istringstream text("not a picture at all, just some words in a file");
+		CHECK(!look::SizeOf(text, w, h) && w == 0 && h == 0);
+	}
 
 	std::puts(g_failed ? "FAILED" : "all passed");
 	return g_failed ? 1 : 0;

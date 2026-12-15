@@ -9,6 +9,7 @@ press **P** (or activate it), and choose a picture. No Creation Kit, no DDS file
 - The game's own paintings of the same models work too, wherever they stand as objects of their own.
 - PNG, JPG and WEBP (stills), in `Data\PictureThis` or any folder you name in the INI.
 - The wooden frames come in ten more finishes (ash to ebony, black, white), chosen next to the picture.
+- Sorted by shape by themselves (square, landscape, portrait), in every folder: the ones that fit the frame come first.
 - Fill, whole picture or stretch; quarter turns for paintings hung on their side.
 - Kept with the save. Pictures are only in video memory while their painting is loaded.
 
@@ -30,7 +31,7 @@ compressed to BC1 on a thread of their own (`src/Files.cpp`, `src/Bake.cpp`), an
 | `tools/make_esl.py` | writes PictureThis.esl (the blanks and the build menu) |
 | `tools/make_nif.py` | wrote `dist/Data/Meshes` and `Materials`, from the game's own models |
 | `tools/make_lang.py` | writes `Lang/en.json` from `src/Strings.inc` |
-| `tests/` | run anywhere: `g++ -std=c++20 -Ithird_party tests/bake_test.cpp src/Bake.cpp src/Frames.cpp src/LangFile.cpp` |
+| `tests/` | run anywhere: `g++ -std=c++20 -Ithird_party tests/bake_test.cpp src/Bake.cpp src/Frames.cpp src/LangFile.cpp src/Look.cpp` |
 
 Built by GitHub Actions (xmake, [CommonLibF4](https://github.com/Dear-Modding-FO4/commonlibf4)). GPL-3.0.
 The frame finishes are from [FRAMED](https://www.nexusmods.com/fallout4/mods/70034) by Glitchfinder, unchanged.
