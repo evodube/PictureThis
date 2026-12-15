@@ -16,8 +16,9 @@ Form IDs (src/Forms.h expects the lists and keywords; never renumber a blank, th
     xx000910+  KYWD their menus; xx000918+ ARTO those menus' pictures
     xx000920+  TRNS how each is framed in the menu's preview, the same order
 
-BLANKS' models are Fallout4.esm's own, with no material swap: the game's paintings are a frame and an empty canvas that a
-swap puts the picture on, so without one they're blank. Bounds and preview framing are the vanilla records' own.
+BLANKS' models are Fallout4.esm's own. The dirty ones are a frame and an empty canvas that the game puts its pictures on with
+a swap: without one they're blank. The clean ones have a painting on them already, and get the game's own swap to an empty
+canvas (EMPTY_CANVAS). Bounds and preview framing are the vanilla records' own.
 MORE's are in Meshes\\PictureThis (tools/make_nif.py).
 """
 
@@ -28,6 +29,7 @@ RECORD_VERSION = 131
 FLAG_MASTER, FLAG_LIGHT = 0x1, 0x200
 OWN = 0x01000000  # (one master)
 MUSEUM, HOUSE, RUIN = "SetDressing\\ConcMuseum\\", "SetDressing\\PlayerHouse\\", "SetDressing\\PlayerHouse_Ruin\\"
+EMPTY_CANVAS = 0x001A71C0  # MSWP PaintingGenPrewar01To40: PaintingGeneric01prewar to PrewarPaintingCanvas01
 SMALL_PREVIEW, WIDE_PREVIEW = 0x00097648, 0x00097649  # TRNS of the vanilla build menu's paintings
 
 SQUARE, LANDSCAPE, PORTRAIT, CANVAS, OTHER = range(5)
@@ -159,11 +161,15 @@ def preview(half_width):
     return WIDE_PREVIEW if half_width > 60 else SMALL_PREVIEW
 
 
+def swap(b):
+    return sub(b"MODS", u32(EMPTY_CANVAS)) if b[2] else b""
+
+
 def blank(i, b):
     _, model, _, x, y, z = b
     return record(b"ACTI", OWN | 0x800 + i, sub(b"EDID", zs("PictureThisBlank_" + edid(model)))
                   + sub(b"OBND", struct.pack("<6h", -x, -y, -z, x, 0, z))
-                  + sub(b"PTRN", u32(preview(x))) + sub(b"FULL", zs(MENU[i][0])) + sub(b"MODL", zs(model))
+                  + sub(b"PTRN", u32(preview(x))) + sub(b"FULL", zs(MENU[i][0])) + sub(b"MODL", zs(model)) + swap(b)
                   + sub(b"ATTX", zs("Choose picture")) + sub(b"FNAM", struct.pack("<H", 0)))
 
 
@@ -220,7 +226,7 @@ def art(form_id, editor_id, keyword, b):
     _, model, _, x, y, z = b
     return record(b"ARTO", form_id, sub(b"EDID", zs(editor_id)) + sub(b"OBND", struct.pack("<6h", -x, -y, -z, x, 0, z))
                   + sub(b"PTRN", u32(preview(x))) + sub(b"KSIZ", u32(1)) + sub(b"KWDA", u32(keyword))
-                  + sub(b"MODL", zs(model)) + sub(b"DNAM", u32(0)))
+                  + sub(b"MODL", zs(model)) + swap(b) + sub(b"DNAM", u32(0)))
 
 
 def build():
