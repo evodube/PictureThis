@@ -209,6 +209,26 @@ namespace pt
 		Update();
 	}
 
+	void Gallery::Retry()
+	{
+		for (auto it = _live.begin(); it != _live.end();) {
+			const auto here = it++;
+			bool       failed = false;
+			if (here->second.slot >= 0) {
+				std::scoped_lock lock(_lock);
+				failed = _slots[here->second.slot].state == State::kFailed;
+			}
+			if (failed) {
+				Drop(here);
+			}
+		}
+		{
+			std::scoped_lock lock(_lock);
+			_told.clear();
+		}
+		Update();
+	}
+
 	void Gallery::Forget()
 	{
 		while (!_live.empty()) {
@@ -255,11 +275,22 @@ namespace pt
 		_jobs.push_back([this, free, made = s.made, hung = a_hung, shape = a_found.shape, size = Settings::Get().maxSize]() {
 			bake::Texture tex;
 			std::string   error;
-			const bool    ok = files::Make(hung.picture, shape.aspect, hung.fit, hung.turn, shape.sideways, size, tex, error);
+			const auto    picture = files::Follow(hung.picture);
+			const bool    ok = !picture.empty() && files::Make(picture, shape.aspect, hung.fit, hung.turn, shape.sideways, size, tex, error);
 			bool          tell = false;
 			{
 				std::scoped_lock lock2(_lock);
-				auto&            slot = _slots[free];
+				if (ok && picture != hung.picture) {
+					// moved: every painting with it remembers where it is now (the save too)
+					for (auto& [id, h] : _hung) {
+						if (h.picture == hung.picture) {
+							h.picture = picture;
+						}
+					}
+					++_edits;
+					log::info("'{}' is '{}' now", Narrow(hung.picture), Narrow(picture));
+				}
+				auto& slot = _slots[free];
 				if (slot.made != made || slot.state != State::kMaking) {
 					return;
 				}
@@ -268,8 +299,8 @@ namespace pt
 				tell = !ok && _told.insert(hung.picture).second;
 			}
 			if (tell) {
-				log::warn("'{}': {}", Narrow(hung.picture), error);
-				Tell(F("message.missing", { { "picture", NameOf(hung.picture) } }));
+				log::warn("'{}': {}", Narrow(hung.picture), picture.empty() ? "not in the pictures' folder any more" : error);
+				Tell(F(picture.empty() ? "message.gone" : "message.missing", { { "picture", NameOf(hung.picture) } }));
 			}
 		});
 		_wake.notify_one();

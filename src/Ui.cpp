@@ -223,6 +223,7 @@ namespace pt::Ui
 				SameLine();
 				if (Button(T("window.refresh"))) {
 					gallery.Refresh();
+					OnGame([]() { Gallery::Get().Retry(); });
 				}
 				if (all) {
 					SameLine();

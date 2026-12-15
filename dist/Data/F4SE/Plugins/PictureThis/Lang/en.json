@@ -27,6 +27,7 @@
   "message.aim": "Picture This: look at a painting first",
   "message.menu": "Picture This needs F4SE Menu Framework to show its window",
   "message.missing": "Picture This: can't read {picture}",
+  "message.gone": "Picture This: {picture} isn't in your pictures folder any more",
   "message.full": "Picture This: too many different pictures around you ({most} at once). {picture} isn't shown",
   "settings.page": "Settings",
   "settings.key": "Choose a picture",

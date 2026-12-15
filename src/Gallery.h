@@ -30,6 +30,7 @@ namespace pt
 		void Change(std::uint32_t a_ref, std::optional<bake::Fit> a_fit, int a_turnBy);
 		void TakeDown(std::uint32_t a_ref);
 		void Remake();    // the size setting changed
+		void Retry();     // the ones that couldn't be shown: maybe they can now
 		void Forget();    // a load's coming: every painting back as it was
 
 		// ---- the save

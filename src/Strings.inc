@@ -27,6 +27,7 @@ LINE("picture.remove.tip", "Back to how it was: a blank stays blank, one of the 
 LINE("message.aim", "Picture This: look at a painting first")
 LINE("message.menu", "Picture This needs F4SE Menu Framework to show its window")
 LINE("message.missing", "Picture This: can't read {picture}")
+LINE("message.gone", "Picture This: {picture} isn't in your pictures folder any more")
 LINE("message.full", "Picture This: too many different pictures around you ({most} at once). {picture} isn't shown")
 LINE("settings.page", "Settings")
 LINE("settings.key", "Choose a picture")

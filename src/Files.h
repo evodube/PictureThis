@@ -17,6 +17,10 @@ namespace pt::files
 	// the file itself: wherever it can really be opened
 	[[nodiscard]] std::filesystem::path Locate(const std::wstring& a_picture);
 
+	// A hung picture, wherever it is now: itself, or, when it's been moved to another folder in there, the one with its file
+	// name. Empty when it's gone (or several different ones have its name). Our picture thread only.
+	[[nodiscard]] std::wstring Follow(const std::wstring& a_picture);
+
 	// the pictures' folder as someone would find it in Explorer
 	[[nodiscard]] const std::filesystem::path& ShownFolder();
 

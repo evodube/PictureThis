@@ -124,6 +124,18 @@ namespace pt::files
 			return a_text;
 		}
 
+		// (opened, not just asked after: Mod Organizer can name a file it won't open)
+		bool Opens(const fs::path& a_path)
+		{
+			const auto file = ::CreateFileW(a_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+				FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (file == INVALID_HANDLE_VALUE) {
+				return false;
+			}
+			::CloseHandle(file);
+			return true;
+		}
+
 		bool ReadAll(const fs::path& a_path, std::vector<std::uint8_t>& a_out)
 		{
 			std::ifstream file(a_path, std::ios::binary);
@@ -165,16 +177,46 @@ namespace pt::files
 	{
 		const auto roots = Roots();
 		for (const auto& root : roots) {
-			auto path = root / a_picture;
-			// (opened, not just asked after: Mod Organizer can name a file it won't open)
-			const auto file = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-				FILE_ATTRIBUTE_NORMAL, nullptr);
-			if (file != INVALID_HANDLE_VALUE) {
-				::CloseHandle(file);
+			if (auto path = root / a_picture; Opens(path)) {
 				return path;
 			}
 		}
 		return roots.front() / a_picture;
+	}
+
+	std::wstring Follow(const std::wstring& a_picture)
+	{
+		if (Opens(Locate(a_picture))) {
+			return a_picture;
+		}
+		// (a whole folder moved: looked through once for all of its pictures, not once for each)
+		static std::vector<Picture> all;
+		static std::uint64_t        looked = 0;
+		if (const auto now = ::GetTickCount64(); looked == 0 || now - looked > 5000) {
+			all = List();
+			looked = ::GetTickCount64();
+		}
+		const auto     name = LowerW(fs::path(a_picture).filename().wstring());
+		std::wstring   found;
+		std::uintmax_t size = 0;
+		for (const auto& p : all) {
+			if (LowerW(fs::path(p.path).filename().wstring()) != name) {
+				continue;
+			}
+			const auto path = Locate(p.path);
+			if (!Opens(path)) {
+				continue;
+			}
+			std::error_code ec;
+			const auto      bytes = fs::file_size(path, ec);
+			if (found.empty()) {
+				found = p.path;
+				size = bytes;
+			} else if (bytes != size) {
+				return {};  // two different pictures of that name: not for us to guess
+			}
+		}
+		return found;
 	}
 
 	const fs::path& ShownFolder()
