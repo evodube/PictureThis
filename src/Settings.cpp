@@ -41,7 +41,8 @@ namespace pt
 		key = static_cast<int>(Number(L"Keys", L"iChoosePicture", static_cast<float>(key), 0, 254));
 		reach = Number(L"General", L"fReach", reach, 100.0f, 5000.0f);
 		fit = static_cast<int>(Number(L"General", L"iFit", static_cast<float>(fit), 0, 2));
-		maxSize = static_cast<int>(Number(L"General", L"iMaxSize", static_cast<float>(maxSize), 256, 4096));
+		const auto size = Number(L"General", L"iMaxSize", static_cast<float>(maxSize), 512, 2048);
+		maxSize = size < 1024 ? 512 : size < 2048 ? 1024 : 2048;
 		folder = Read(L"General", L"sPicturesFolder", L"");
 		language = Narrow(Read(L"General", L"sLanguage", L""));
 		log::info("settings: key {:#x}, pictures up to {} px, folder '{}'", key, maxSize, Narrow(PicturesFolder().wstring()));

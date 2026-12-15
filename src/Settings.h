@@ -8,7 +8,7 @@ namespace pt
 		int          key{ 'P' };          // opens the pictures for the painting you're looking at; 0 = none
 		float        reach{ 700.0f };     // from how far, in game units
 		int          fit{ 0 };            // a newly hung picture: bake::Fit
-		int          maxSize{ 2048 };     // a picture's long side, in pixels
+		int          maxSize{ 1024 };     // a picture's long side, in pixels: 512, 1024 or 2048
 		std::wstring folder{};            // the pictures' folder; empty = Data\PictureThis
 		std::string  language{};          // empty = the game's
 

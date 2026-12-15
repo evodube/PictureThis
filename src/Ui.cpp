@@ -333,10 +333,10 @@ namespace pt::Ui
 			}
 
 			static int size = 0;  // (while the list is being picked from)
-			static constexpr std::array<int, 4> kSizes{ 512, 1024, 2048, 4096 };
-			static const char* const            kSizeNames[]{ "512", "1024", "2048", "4096" };
+			static constexpr std::array<int, 3> kSizes{ 512, 1024, 2048 };
+			static const char* const            kSizeNames[]{ "512", "1K", "2K" };
 			size = 0;
-			for (int i = 0; i < 4; ++i) {
+			for (int i = 0; i < 3; ++i) {
 				size = s.maxSize >= kSizes[i] ? i : size;
 			}
 			Separator();
@@ -348,7 +348,7 @@ namespace pt::Ui
 				changed = true;
 			}
 			SetNextItemWidth(Room().x * 0.3f);
-			if (Combo(T("settings.size"), &size, kSizeNames, 4)) {
+			if (Combo(T("settings.size"), &size, kSizeNames, 3)) {
 				s.maxSize = kSizes[size];
 				changed = true;
 				OnGame([]() { Gallery::Get().Remake(); });
