@@ -15,10 +15,11 @@ namespace pt::look
 		kPortrait
 	};
 
-	// a little off square still goes in a square frame
+	// Near enough to square fills a square frame with little cut off. (Up to 5 by 4 across; not quite 4 by 5 down, which is the
+	// shape of the portrait frames themselves.)
 	[[nodiscard]] constexpr Shape ShapeOf(float a_aspect)
 	{
-		return a_aspect <= 0.0f ? Shape::kAny : a_aspect > 1.11f ? Shape::kLandscape : a_aspect < 0.9f ? Shape::kPortrait : Shape::kSquare;
+		return a_aspect <= 0.0f ? Shape::kAny : a_aspect > 1.25f ? Shape::kLandscape : a_aspect < 0.82f ? Shape::kPortrait : Shape::kSquare;
 	}
 
 	// PNG, JPG (the way round its camera was held, too) or WEBP, whatever it's called

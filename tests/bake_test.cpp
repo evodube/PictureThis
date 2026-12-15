@@ -131,6 +131,7 @@ int main()
 	// a picture's size from its first bytes
 	using look::Shape;
 	CHECK(look::ShapeOf(1.0f) == Shape::kSquare && look::ShapeOf(1.5f) == Shape::kLandscape && look::ShapeOf(0.667f) == Shape::kPortrait && look::ShapeOf(0.0f) == Shape::kAny);
+	CHECK(look::ShapeOf(0.836f) == Shape::kSquare && look::ShapeOf(0.8f) == Shape::kPortrait && look::ShapeOf(1.25f) == Shape::kSquare && look::ShapeOf(1.42f) == Shape::kLandscape);
 	for (const auto* f : { "a.png", "a.jpg", "progressive.jpg", "a.webp", "lossless.webp", "alpha.webp" }) {
 		std::ifstream in(std::string("tests/pictures/") + f, std::ios::binary);
 		int           w = 0, h = 0;
