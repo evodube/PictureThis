@@ -12,7 +12,7 @@ namespace pt::files
 {
 	namespace
 	{
-		constexpr std::array<std::wstring_view, 8> kTypes{ L".png", L".jpg", L".jpeg", L".bmp", L".tif", L".tiff", L".gif", L".webp" };
+		constexpr std::array<std::wstring_view, 4> kTypes{ L".png", L".jpg", L".jpeg", L".webp" };
 
 		// My Games\Fallout4\PictureThis\Cache (not in Data: Mod Organizer would collect it in Overwrite)
 		const fs::path& CacheFolder()
@@ -37,7 +37,7 @@ namespace pt::files
 
 		std::string Why(HRESULT a_hr)
 		{
-			return a_hr == WINCODEC_ERR_COMPONENTNOTFOUND     ? "not a kind of picture Windows can read" :
+			return a_hr == WINCODEC_ERR_COMPONENTNOTFOUND     ? "Windows can't read it: damaged, or (WEBP) the Microsoft Store's WebP Image Extensions aren't installed" :
 			       a_hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || a_hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND) ?
 			                                                    "the file isn't there" :
 			                                                    std::format("error {:#x}", static_cast<std::uint32_t>(a_hr));

@@ -1,4 +1,4 @@
-Put your pictures in this folder: PNG, JPG, BMP, TIFF, GIF or WEBP. Any size, any shape, any name.
+Put your pictures in this folder: PNG, JPG or WEBP. Any size, any shape, any name.
 Folders work too, and become the list on the left of the window in game.
 
 In Mod Organizer, open this mod's own folder (right-click it > Open in Explorer) and put them in its PictureThis folder.

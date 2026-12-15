@@ -6,7 +6,7 @@ press **P** (or activate it), and choose a picture. No Creation Kit, no DDS file
 - 51 blanks, all the game's own models: 26 square, 16 landscape, 7 portrait, 2 bare canvases. Each holds its own picture,
   however many you build.
 - The game's own paintings of the same models work too, wherever they stand as objects of their own.
-- PNG, JPG, BMP, TIFF, GIF, WEBP, in `Data\PictureThis` or any folder you name in the INI.
+- PNG, JPG and WEBP (stills), in `Data\PictureThis` or any folder you name in the INI.
 - Fill, whole picture or stretch; quarter turns for paintings hung on their side.
 - Kept with the save. Pictures are only in video memory while their painting is loaded.
 

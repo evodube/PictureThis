@@ -6,7 +6,7 @@
   "window.refresh": "Refresh",
   "window.close": "Close",
   "window.looking": "Looking for pictures...",
-  "window.empty": "No pictures yet. Put PNG or JPG files in this folder (folders inside it work too), then press Refresh:",
+  "window.empty": "No pictures yet. Put PNG, JPG or WEBP files in this folder (folders inside it work too), then press Refresh:",
   "window.nomatch": "Nothing matches your search.",
   "window.count.one": "1 picture",
   "window.count.other": "{n} pictures",
