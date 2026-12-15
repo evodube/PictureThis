@@ -70,6 +70,32 @@ int main()
 	CHECK(whole.px[0] == 226 && whole.px[(50 * 100 + 10) * 4 + 3] == 255 && At(whole, 10, 40) == 'r' && At(whole, 90, 60) == 'w');
 	CHECK(Look(bake::Place(Corners(400, 100), 100, 100, Fit::kStretch)) == "rgbw");
 
+	// moved and zoomed: to the left its right end shows, a plain middle is what it was, bare canvas where a whole picture's been moved
+	using bake::Nudge;
+	CHECK(Look(bake::Place(Corners(400, 100), 100, 100, Fit::kFill, Nudge{ -100, 0, 100 })) == "ggww");
+	CHECK(Look(bake::Place(Corners(400, 100), 100, 100, Fit::kFill, Nudge{ 100, 0, 100 })) == "rrbb");
+	CHECK(Look(bake::Place(Corners(100, 400), 100, 100, Fit::kFill, Nudge{ 0, -100, 100 })) == "bwbw");
+	CHECK(Look(bake::Place(Corners(100, 100), 100, 100, Fit::kFill, Nudge{ 100, 100, 200 })) == "rrrr");
+	CHECK(Look(bake::Place(Corners(100, 100), 100, 100, Fit::kFill, Nudge{ -100, -100, 300 })) == "wwww");
+	const auto top = bake::Place(Corners(400, 100), 100, 100, Fit::kWhole, Nudge{ 0, -100, 100 });
+	CHECK(At(top, 10, 3) == 'r' && At(top, 90, 20) == 'w' && top.px[(60 * 100 + 10) * 4] == 226);
+	for (auto fit : { Fit::kFill, Fit::kWhole, Fit::kStretch }) for (auto [w, h] : { std::pair{ 3, 900 }, { 900, 3 }, { 640, 480 }, { 1, 1 } })
+		for (int x : { -100, -35, 0, 100 }) for (int y : { -100, 5, 100 }) for (int z : { 100, 130, 300 }) {
+			const auto placed = bake::Place(Corners(w, h), 64, 88, fit, Nudge{ static_cast<std::int8_t>(x), static_cast<std::int8_t>(y), static_cast<std::uint16_t>(z) });
+			CHECK(placed.w == 64 && placed.h == 88 && placed.px.size() == 64u * 88u * 4u && placed.px[3] == 255);
+		}
+	float across = 0, down = 0;
+	bake::Cover(1.0f, 1.0f, Fit::kFill, 100, across, down);
+	CHECK(across == 1.0f && down == 1.0f);
+	bake::Cover(0.5f, 1.0f, Fit::kFill, 100, across, down);
+	CHECK(across == 1.0f && down == 2.0f);
+	bake::Cover(0.5f, 1.0f, Fit::kWhole, 200, across, down);
+	CHECK(across == 1.0f && down == 2.0f);
+
+	// as many pixels as the frame's worth: a desk frame, a small poster, a museum frame, a billboard
+	CHECK(bake::PixelsFor(17, 2048) == 512 && bake::PixelsFor(50, 2048) == 1280 && bake::PixelsFor(94, 2048) == 2048 && bake::PixelsFor(497, 2048) == 2048);
+	CHECK(bake::PixelsFor(17, 1024) == 512 && bake::PixelsFor(50, 1024) == 768 && bake::PixelsFor(94, 1024) == 1024 && bake::PixelsFor(17, 512) == 512);
+
 	// see-through parts show canvas
 	auto clear = Corners(8, 8);
 	for (std::size_t i = 3; i < clear.px.size(); i += 4) clear.px[i] = 0;

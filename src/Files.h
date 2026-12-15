@@ -12,6 +12,7 @@ namespace pt::files
 		std::string  name;    // "beach"
 		std::string  folder;  // "Pin-ups" ("" = not in one)
 		look::Shape  shape{ look::Shape::kAny };
+		float        aspect{ 0.0f };  // width / height; 0: can't tell
 	};
 
 	[[nodiscard]] std::vector<Picture> List();  // our picture thread only
@@ -31,7 +32,10 @@ namespace pt::files
 
 	// The finished texture for a picture on a canvas: from the cache, or made (and cached)
 	[[nodiscard]] bool Make(const std::wstring& a_picture, float a_aspect, bake::Fit a_fit, int a_turn, bool a_sideways, int a_size,
-		bake::Texture& a_out, std::string& a_error);
+		const bake::Nudge& a_nudge, bake::Texture& a_out, std::string& a_error);
+
+	// (Make keeps the picture it read last, for when it's being moved about: not needed for now)
+	void PutAway();
 
 	// one of the frames' finishes (Textures\PictureThis\Frames): see Frames.h
 	[[nodiscard]] bool ReadFinish(const std::string& a_file, bake::Texture& a_out, std::string& a_error);

@@ -48,6 +48,20 @@ namespace pt::bake
 		}
 
 		// the a_cw x a_ch area at (a_cx, a_cy) of a_src, drawn a_w x a_h
+		// a picture with bare canvas round it
+		Image OnCanvas(const Image& a_pic, int a_w, int a_h, int a_x, int a_y)
+		{
+			auto out = Blank(a_w, a_h);
+			for (std::size_t i = 0; i < out.px.size(); i += 4) {
+				std::memcpy(&out.px[i], kCanvas, 3);
+				out.px[i + 3] = 255;
+			}
+			for (int y = 0; y < a_pic.h; ++y) {
+				std::memcpy(&out.px[At(out, a_x, a_y + y)], &a_pic.px[At(a_pic, 0, y)], static_cast<std::size_t>(a_pic.w) * 4);
+			}
+			return out;
+		}
+
 		Image Sample(Image a_src, float a_cx, float a_cy, float a_cw, float a_ch, int a_w, int a_h)
 		{
 			while (a_cw >= 2.0f * a_w && a_ch >= 2.0f * a_h && a_src.w >= 2 && a_src.h >= 2) {
@@ -137,10 +151,56 @@ namespace pt::bake
 		a_h = four(h * scale);
 	}
 
-	Image Place(Image a_img, int a_w, int a_h, Fit a_fit)
+	int PixelsFor(float a_units, int a_most)
+	{
+		constexpr float kFull = 90.0f;  // (the square museum frames' canvas is 94)
+		const float     wanted = static_cast<float>(a_most) * std::max(a_units, 0.0f) / kFull;
+		const int       steps = static_cast<int>(std::ceil(std::min(wanted, static_cast<float>(a_most)) / 256.0f));
+		return std::min(std::max(steps, 2) * 256, a_most);
+	}
+
+	void Cover(float a_picture, float a_canvas, Fit a_fit, int a_zoom, float& a_across, float& a_down)
+	{
+		const float wider = std::max(a_picture, 0.001f) / std::max(a_canvas, 0.001f);
+		a_across = a_fit == Fit::kFill ? std::max(1.0f, wider) : a_fit == Fit::kWhole ? std::min(1.0f, wider) : 1.0f;
+		a_down = a_fit == Fit::kFill ? std::max(1.0f, 1.0f / wider) : a_fit == Fit::kWhole ? std::min(1.0f, 1.0f / wider) : 1.0f;
+		const float zoom = static_cast<float>(std::clamp(a_zoom, 100, kMostZoom)) / 100.0f;
+		a_across *= zoom;
+		a_down *= zoom;
+	}
+
+	namespace
+	{
+		// one way across the canvas: what of it the picture covers, and which part of the picture that is
+		struct Span
+		{
+			int   at, size;    // on the canvas
+			float from, part;  // in the picture
+		};
+
+		Span Along(int a_canvas, float a_source, float a_cover, int a_nudge)
+		{
+			const float size = a_canvas * a_cover, over = size - a_canvas;
+			const float t = static_cast<float>(std::clamp(a_nudge, -100, 100) + 100) / 200.0f;
+			const float start = over > 0.0f ? -over * (1.0f - t) : -over * t;  // to the right: its left edge, or the bare canvas, shows
+			const int   a = std::clamp(static_cast<int>(std::lround(start)), 0, a_canvas - 1);
+			const int   b = std::clamp(static_cast<int>(std::lround(start + size)), a + 1, a_canvas);
+			const float each = a_source / size;
+			return { a, b - a, std::clamp((a - start) * each, 0.0f, a_source), (b - a) * each };
+		}
+	}
+
+	Image Place(Image a_img, int a_w, int a_h, Fit a_fit, const Nudge& a_nudge)
 	{
 		const float sw = static_cast<float>(a_img.w), sh = static_cast<float>(a_img.h);
 		const float aspect = static_cast<float>(a_w) / a_h;
+		if (a_nudge != Nudge{}) {
+			float across = 1.0f, down = 1.0f;
+			Cover(sw / sh, aspect, a_fit, a_nudge.zoom, across, down);
+			const auto x = Along(a_w, sw, across, a_nudge.x), y = Along(a_h, sh, down, a_nudge.y);
+			auto       pic = Sample(std::move(a_img), x.from, y.from, x.part, y.part, x.size, y.size);
+			return x.size == a_w && y.size == a_h ? pic : OnCanvas(pic, a_w, a_h, x.at, y.at);
+		}
 		if (a_fit == Fit::kStretch) {
 			return Sample(std::move(a_img), 0.0f, 0.0f, sw, sh, a_w, a_h);
 		}
@@ -153,16 +213,7 @@ namespace pt::bake
 		const int  pw = wider ? a_w : std::clamp(static_cast<int>(std::lround(a_h * sw / sh)), 1, a_w);
 		const int  ph = wider ? std::clamp(static_cast<int>(std::lround(a_w * sh / sw)), 1, a_h) : a_h;
 		const auto pic = Sample(std::move(a_img), 0.0f, 0.0f, sw, sh, pw, ph);
-		auto       out = Blank(a_w, a_h);
-		for (std::size_t i = 0; i < out.px.size(); i += 4) {
-			std::memcpy(&out.px[i], kCanvas, 3);
-			out.px[i + 3] = 255;
-		}
-		const int ox = (a_w - pw) / 2, oy = (a_h - ph) / 2;
-		for (int y = 0; y < ph; ++y) {
-			std::memcpy(&out.px[At(out, ox, oy + y)], &pic.px[At(pic, 0, y)], static_cast<std::size_t>(pw) * 4);
-		}
-		return out;
+		return OnCanvas(pic, a_w, a_h, (a_w - pw) / 2, (a_h - ph) / 2);
 	}
 
 	Texture Compress(Image a_img)
@@ -190,13 +241,13 @@ namespace pt::bake
 		return out;
 	}
 
-	Texture Make(Image a_img, float a_aspect, Fit a_fit, int a_quarters, bool a_sideways, int a_long)
+	Texture Make(Image a_img, float a_aspect, Fit a_fit, int a_quarters, bool a_sideways, int a_long, const Nudge& a_nudge)
 	{
 		Flatten(a_img);
 		a_img = Turn(std::move(a_img), a_quarters);
 		int w = 0, h = 0;
 		CanvasSize(a_img.w, a_img.h, a_aspect, a_fit, a_long, w, h);
-		a_img = Place(std::move(a_img), w, h, a_fit);
+		a_img = Place(std::move(a_img), w, h, a_fit, a_nudge);
 		if (a_sideways) {
 			a_img = Transpose(a_img);
 		}

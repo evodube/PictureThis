@@ -19,6 +19,7 @@ namespace pt
 		std::uint8_t frame{ 0 };  // its finish: a place in frames::kFinishes
 		std::uint32_t base{ 0 };  // the painting's base form: another object that later gets its ID isn't given its picture
 		std::string   name{};     // what the player calls it. Empty: what it's called in the build menu
+		bake::Nudge   nudge{};    // where on the canvas the picture is
 
 		[[nodiscard]] bool Nothing() const { return picture.empty() && !frame && name.empty(); }
 	};
@@ -32,12 +33,16 @@ namespace pt
 		void Update();    // a few times a second
 		void Hang(std::uint32_t a_ref, const std::wstring& a_picture);
 		void Change(std::uint32_t a_ref, std::optional<bake::Fit> a_fit, int a_turnBy);
+		void Push(std::uint32_t a_ref, int a_right, int a_down);  // the picture on its canvas, in hundredths of as far as it goes
+		void Zoom(std::uint32_t a_ref, int a_percent);
+		void Centre(std::uint32_t a_ref);                         // ...and not zoomed
 		void TakeDown(std::uint32_t a_ref);
 		void SetFrame(std::uint32_t a_ref, int a_finish);
 		void SetName(std::uint32_t a_ref, std::string a_name);
 		[[nodiscard]] float Aspect(std::uint32_t a_ref);   // its canvas, width / height (0: can't tell)
 		[[nodiscard]] bool HasFrame(std::uint32_t a_ref);  // one that can have another finish
 		void Remake();    // the size setting changed
+		void Resized(std::uint32_t a_ref, float a_by);  // made so many times bigger: its picture may need more pixels, or fewer
 		void Retry();     // the ones that couldn't be shown: maybe they can now
 		void Forget();    // a load's coming: every painting back as it was
 
@@ -90,7 +95,8 @@ namespace pt
 		{
 			canvas::Binding binding;
 			int             slot{ -1 };
-			canvas::Found   found;   // measured, waiting for its texture
+			int             next{ -1 };  // what it's to show instead, once that's made
+			canvas::Found   found;       // measured, waiting for its texture
 		};
 
 		struct Live
@@ -113,6 +119,8 @@ namespace pt
 		int  Take(const Hung& a_hung, const canvas::Found& a_found);          // the picture's
 		int  TakeFrame(const std::string& a_file, const canvas::Found& a_found);
 		void Clear(Part& a_part);
+		void Release(int& a_slot);
+		void Renew(std::uint32_t a_ref, const std::function<void(Hung&)>& a_change);  // the same picture, shown another way
 		void Drop(std::map<std::uint32_t, Live>::iterator a_it);
 		void Work();
 		void WorkThumbs();

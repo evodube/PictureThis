@@ -44,8 +44,9 @@ namespace pt
 
 		std::string KeyOf(const Hung& a_hung, const canvas::Found& a_found)
 		{
-			return std::format("{}|{}|{}|{:.3f}|{}|{}", Narrow(LowerW(a_hung.picture)), static_cast<int>(a_hung.fit), a_hung.turn, a_found.shape.aspect,
-				a_found.shape.sideways ? 1 : 0, a_found.srgb ? 1 : 0);
+			return std::format("{}|{}|{}|{:.3f}|{}|{}|{}|{}|{}|{}", Narrow(LowerW(a_hung.picture)), static_cast<int>(a_hung.fit), a_hung.turn,
+				a_found.shape.aspect, a_found.shape.sideways ? 1 : 0, a_found.srgb ? 1 : 0, a_hung.nudge.x, a_hung.nudge.y, a_hung.nudge.zoom,
+				bake::PixelsFor(a_found.shape.units, Settings::Get().maxSize));
 		}
 	}
 
@@ -140,6 +141,22 @@ namespace pt
 	void Gallery::Step(Part& a_part, RE::TESObjectREFR* a_ref, const Hung& a_hung, const Live& a_live)
 	{
 		if (a_part.binding.bound) {
+			if (a_part.next < 0) {
+				return;
+			}
+			State ready;
+			{
+				std::scoped_lock lock(_lock);
+				ready = _slots[a_part.next].state;
+			}
+			if (ready == State::kShown) {
+				canvas::Bind(a_part.binding, a_part.found, canvas::SlotTexture(a_part.next).get());  // (takes the old one off)
+				Release(a_part.slot);
+				a_part.slot = std::exchange(a_part.next, -1);
+			}
+			if (ready == State::kFailed || !a_part.binding.bound) {
+				Clear(a_part);
+			}
 			return;
 		}
 		if (a_part.slot < 0) {
@@ -187,6 +204,7 @@ namespace pt
 				it->second.fit = static_cast<bake::Fit>(Settings::Get().fit);
 			}
 			it->second.picture = a_picture;
+			it->second.nudge = {};
 			it->second.base = BaseOf(ref);
 			++_edits;
 			_told.erase(a_picture);
@@ -199,18 +217,66 @@ namespace pt
 
 	void Gallery::Change(std::uint32_t a_ref, std::optional<bake::Fit> a_fit, int a_turnBy)
 	{
+		Renew(a_ref, [&](Hung& a_hung) {
+			a_hung.fit = a_fit.value_or(a_hung.fit);
+			a_hung.turn = static_cast<std::uint8_t>((a_hung.turn + a_turnBy) & 3);
+		});
+	}
+
+	void Gallery::Push(std::uint32_t a_ref, int a_right, int a_down)
+	{
+		Renew(a_ref, [&](Hung& a_hung) {
+			a_hung.nudge.x = static_cast<std::int8_t>(std::clamp(a_hung.nudge.x + a_right, -100, 100));
+			a_hung.nudge.y = static_cast<std::int8_t>(std::clamp(a_hung.nudge.y + a_down, -100, 100));
+		});
+	}
+
+	void Gallery::Zoom(std::uint32_t a_ref, int a_percent)
+	{
+		Renew(a_ref, [&](Hung& a_hung) { a_hung.nudge.zoom = static_cast<std::uint16_t>(std::clamp(a_percent, 100, bake::kMostZoom)); });
+	}
+
+	void Gallery::Centre(std::uint32_t a_ref)
+	{
+		Renew(a_ref, [](Hung& a_hung) { a_hung.nudge = {}; });
+	}
+
+	void Gallery::Resized(std::uint32_t a_ref, float a_by)
+	{
+		// (where the game loads the model again for it, it's measured afresh anyway)
+		if (auto it = _live.find(a_ref); it != _live.end() && it->second.canvas.binding.bound) {
+			it->second.canvas.found.shape.units *= a_by;
+			Renew(a_ref, [](Hung&) {});
+		}
+	}
+
+	void Gallery::Renew(std::uint32_t a_ref, const std::function<void(Hung&)>& a_change)
+	{
+		Hung now;
 		{
 			std::scoped_lock lock(_lock);
 			const auto       it = _hung.find(a_ref);
-			if (it == _hung.end()) {
+			if (it == _hung.end() || it->second.picture.empty()) {
 				return;
 			}
-			it->second.fit = a_fit.value_or(it->second.fit);
-			it->second.turn = static_cast<std::uint8_t>((it->second.turn + a_turnBy) & 3);
+			a_change(it->second);
+			now = it->second;
 			++_edits;
 		}
 		if (auto it = _live.find(a_ref); it != _live.end()) {
-			Clear(it->second.canvas);
+			// the old one stays up until the new one's made (and one asked for in the meantime isn't wanted any more)
+			auto& part = it->second.canvas;
+			Release(part.next);
+			if (part.binding.bound) {
+				part.next = Take(now, part.found);
+				if (part.next < 0) {
+					Clear(part);  // (every slot in use: its own one's free now)
+				} else if (part.next == part.slot) {
+					Release(part.next);
+				}
+			} else {
+				Clear(part);
+			}
 		}
 		Update();
 	}
@@ -225,6 +291,7 @@ namespace pt
 			}
 			it->second.picture.clear();
 			it->second.turn = 0;
+			it->second.nudge = {};
 			if (it->second.Nothing()) {
 				_hung.erase(it);
 			}
@@ -434,11 +501,17 @@ namespace pt
 		if (!made) {
 			return free;
 		}
-		_jobs.push_back([this, free, made, hung = a_hung, shape = a_found.shape, size = Settings::Get().maxSize]() {
+		_jobs.push_back([this, free, made, hung = a_hung, shape = a_found.shape, size = bake::PixelsFor(a_found.shape.units, Settings::Get().maxSize)]() {
+			{
+				std::scoped_lock lock2(_lock);
+				if (_slots[free].made != made || _slots[free].state != State::kMaking) {
+					return;  // (not wanted any more: another nudge came after it)
+				}
+			}
 			bake::Texture tex;
 			std::string   error;
 			const auto    picture = files::Follow(hung.picture);
-			const bool    ok = !picture.empty() && files::Make(picture, shape.aspect, hung.fit, hung.turn, shape.sideways, size, tex, error);
+			const bool    ok = !picture.empty() && files::Make(picture, shape.aspect, hung.fit, hung.turn, shape.sideways, size, hung.nudge, tex, error);
 			bool          tell = false;
 			{
 				std::scoped_lock lock2(_lock);
@@ -472,9 +545,16 @@ namespace pt
 	void Gallery::Clear(Part& a_part)
 	{
 		canvas::Unbind(a_part.binding);
-		if (a_part.slot >= 0) {
+		Release(a_part.slot);
+		Release(a_part.next);
+		a_part = {};
+	}
+
+	void Gallery::Release(int& a_slot)
+	{
+		if (a_slot >= 0) {
 			std::scoped_lock lock(_lock);
-			auto&            s = _slots[a_part.slot];
+			auto&            s = _slots[a_slot];
 			if (--s.users <= 0) {
 				s.users = 0;
 				s.state = State::kLeaving;
@@ -482,7 +562,7 @@ namespace pt
 				_busy = true;
 			}
 		}
-		a_part = {};
+		a_slot = -1;
 	}
 
 	// ------------------------------------------------------------ the save
@@ -490,7 +570,7 @@ namespace pt
 	void Gallery::Save(const F4SE::SerializationInterface* a_intfc)
 	{
 		std::scoped_lock lock(_lock);
-		if (!a_intfc->OpenRecord(kRecord, 3)) {
+		if (!a_intfc->OpenRecord(kRecord, 4)) {
 			return;
 		}
 		a_intfc->WriteRecordData(static_cast<std::uint32_t>(_hung.size()));
@@ -509,6 +589,9 @@ namespace pt
 			if (!h.name.empty()) {
 				a_intfc->WriteRecordData(h.name.data(), static_cast<std::uint32_t>(h.name.size()));
 			}
+			a_intfc->WriteRecordData(h.nudge.x);  // (since version 4)
+			a_intfc->WriteRecordData(h.nudge.y);
+			a_intfc->WriteRecordData(h.nudge.zoom);
 		}
 		log::info("saved {} pictures", _hung.size());
 	}
@@ -518,7 +601,7 @@ namespace pt
 		std::map<std::uint32_t, Hung> read;
 		std::uint32_t                 type = 0, version = 0, length = 0;
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
-			if (type != kRecord || version < 1 || version > 3) {
+			if (type != kRecord || version < 1 || version > 4) {
 				continue;
 			}
 			std::uint32_t count = 0;
@@ -546,13 +629,21 @@ namespace pt
 						break;
 					}
 				}
+				bake::Nudge nudge;
+				if (version > 3) {
+					if (a_intfc->ReadRecordData(nudge.x) != sizeof(nudge.x) || a_intfc->ReadRecordData(nudge.y) != sizeof(nudge.y) ||
+						a_intfc->ReadRecordData(nudge.zoom) != sizeof(nudge.zoom)) {
+						break;
+					}
+					nudge.zoom = std::clamp<std::uint16_t>(nudge.zoom, 100, bake::kMostZoom);
+				}
 				const auto now = a_intfc->ResolveFormID(id);
 				const auto nowBase = a_intfc->ResolveFormID(base);
 				if (frame >= frames::kCount) {
 					frame = 0;
 				}
 				if (now && nowBase && (frame || !name.empty() || !called.empty())) {
-					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), frame, *nowBase, std::move(called) };
+					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), frame, *nowBase, std::move(called), nudge };
 				}
 			}
 		}
@@ -630,7 +721,10 @@ namespace pt
 			std::function<void()> job;
 			{
 				std::unique_lock lock(_lock);
-				_wake.wait(lock, [this] { return !_jobs.empty(); });
+				if (!_wake.wait_for(lock, std::chrono::seconds(20), [this] { return !_jobs.empty(); })) {
+					files::PutAway();
+					_wake.wait(lock, [this] { return !_jobs.empty(); });
+				}
 				job = std::move(_jobs.front());
 				_jobs.pop_front();
 			}

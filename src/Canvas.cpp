@@ -162,6 +162,7 @@ namespace pt::canvas
 			}
 			auto& s = out.shape;
 			s.aspect = (x1 - x0) / (z1 - z0);
+			s.units = std::max(x1 - x0, z1 - z0) * a_root->world.scale;
 			s.u0 = u0;
 			s.v0 = v0;
 			s.u1 = u1;

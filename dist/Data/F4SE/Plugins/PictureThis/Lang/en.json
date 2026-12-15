@@ -25,6 +25,13 @@
   "picture.fit.whole.tip": "Nothing cut off: plain canvas shows on the two sides it doesn't reach.",
   "picture.fit.stretch": "Stretch",
   "picture.fit.stretch.tip": "Pulled to the canvas's shape.",
+  "picture.position": "Position",
+  "picture.position.tip": "Move the picture on its canvas. The arrow keys do it too; hold one down to keep going.",
+  "picture.position.fits": "It fits exactly this way: nothing to move. Zoom in first.",
+  "picture.zoom": "Zoom",
+  "picture.zoom.tip": "Zoomed in, the picture can be moved every way.",
+  "picture.centre": "Reset",
+  "picture.centre.tip": "Back to the middle, not zoomed.",
   "picture.turn": "Turn",
   "picture.turn.tip": "A quarter turn clockwise, for a painting you've hung on its side.",
   "picture.remove": "Take picture down",
@@ -63,7 +70,7 @@
   "settings.wheel.tip": "In build mode: look at something from the Picture This menu, hold Shift and turn the mouse wheel.",
   "settings.fit": "New pictures",
   "settings.size": "Picture size",
-  "settings.size.tip": "The most pixels along a picture's long side. Smaller uses less video memory. Smaller pictures are never blown up.",
+  "settings.size.tip": "The most pixels along a picture's long side. Smaller uses less video memory. Frames smaller than the museum's get fewer by themselves, and small pictures are never blown up.",
   "settings.folder": "Pictures folder",
   "settings.folder.tip": "Change it in PictureThis.ini (sPicturesFolder)."
 }

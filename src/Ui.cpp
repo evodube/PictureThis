@@ -22,6 +22,8 @@ namespace pt::Ui
 		std::atomic<std::uint32_t> g_wheel{ 0 };        // build mode, Shift held: the blank the wheel makes bigger or smaller
 		std::atomic<DWORD>         g_pressed{ 0 };      // when the game's Activate was pressed, until it's been seen to
 		std::atomic<DWORD>         g_activated{ 0 };    // when the player last activated anything that isn't a blank
+		std::atomic<float>         g_aspect{ 0.0f };    // the target's canvas, width / height
+		ImGuiIO*                   g_io{ nullptr };     // the framework's, while its own use of the arrow keys is off for ours
 		std::atomic<look::Shape>   g_fits{ look::Shape::kAny };  // the shape of the target's canvas
 		std::atomic<bool>          g_typing{ false };   // the search box has the keyboard
 		std::atomic<bool>          g_binding{ false };  // the settings page is waiting for a key
@@ -62,6 +64,17 @@ namespace pt::Ui
 			PushTextWrapPos(0.0f);
 			Say(a_text);
 			PopTextWrapPos();
+		}
+
+		// (the game's thread) percent; what it is then
+		int Resize(RE::TESObjectREFR* a_ref, int a_percent)
+		{
+			const int was = forms::SizeOf(a_ref), now = forms::Resize(a_ref, a_percent);
+			if (a_ref && now != was && was > 0) {
+				Gallery::Get().Resized(a_ref->GetFormID(), static_cast<float>(now) / static_cast<float>(was));
+				Gallery::Get().Update();
+			}
+			return now;
 		}
 
 		bool FitButtons(bake::Fit& a_fit)
@@ -122,6 +135,65 @@ namespace pt::Ui
 				SetTooltip("%s", Narrow(a_picture.path).c_str());
 			}
 			return clicked;
+		}
+
+		// Moving the picture about on its canvas: the arrows here or on the keyboard, and zooming in
+		void Position(const std::optional<Hung>& a_now, bool a_hung, const std::vector<files::Picture>* a_all, std::uint32_t a_target, bool a_typing)
+		{
+			// is there anything to move, this way and that? (not known: there may be)
+			float across = 2.0f, down = 2.0f;
+			if (a_hung && a_all && g_aspect > 0.0f) {
+				const auto it = std::ranges::find(*a_all, a_now->picture, &files::Picture::path);
+				if (it != a_all->end() && it->aspect > 0.0f) {
+					bake::Cover(a_now->turn & 1 ? 1.0f / it->aspect : it->aspect, g_aspect, a_now->fit, a_now->nudge.zoom, across, down);
+				}
+			}
+			const bool sideways = a_hung && std::abs(across - 1.0f) > 0.004f, upright = a_hung && std::abs(down - 1.0f) > 0.004f;
+			struct Way
+			{
+				const char* id;
+				ImGuiDir    dir;
+				ImGuiKey    key;
+				int         right, down;
+			};
+			static constexpr std::array<Way, 4> kWays{ {
+				{ "##left", ImGuiDir_Left, ImGuiKey_LeftArrow, -1, 0 },
+				{ "##right", ImGuiDir_Right, ImGuiKey_RightArrow, 1, 0 },
+				{ "##up", ImGuiDir_Up, ImGuiKey_UpArrow, 0, -1 },
+				{ "##down", ImGuiDir_Down, ImGuiKey_DownArrow, 0, 1 },
+			} };
+			Say(T("picture.position"));
+			const bool keys = !a_typing && !IsAnyItemActive();
+			PushButtonRepeat(true);
+			for (const auto& way : kWays) {
+				const bool can = way.right ? sideways : upright;
+				SameLine();
+				BeginDisabled(!can);
+				const bool clicked = ArrowButton(way.id, way.dir);
+				EndDisabled();
+				if (IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+					SetTooltip("%s", T(can || !a_hung ? "picture.position.tip" : "picture.position.fits"));
+				}
+				if (can && (clicked || (keys && IsKeyPressed(way.key, true)))) {
+					constexpr int kStep = 5;
+					OnGame([a_target, r = way.right * kStep, d = way.down * kStep]() { Gallery::Get().Push(a_target, r, d); });
+				}
+			}
+			PopButtonRepeat();
+			BeginDisabled(!a_hung);
+			SameLine();
+			int zoom = a_hung ? a_now->nudge.zoom : 100;
+			SetNextItemWidth(Room().x * 0.35f);
+			if (SliderInt(T("picture.zoom"), &zoom, 100, bake::kMostZoom, "%d%%")) {
+				OnGame([a_target, zoom]() { Gallery::Get().Zoom(a_target, zoom); });
+			}
+			Tip(T("picture.zoom.tip"));
+			SameLine();
+			if (Button(T("picture.centre"))) {
+				OnGame([a_target]() { Gallery::Get().Centre(a_target); });
+			}
+			Tip(T("picture.centre.tip"));
+			EndDisabled();
 		}
 
 		void Pictures(const std::vector<files::Picture>& a_all, const std::optional<Hung>& a_now, std::uint32_t a_target, float a_bottom)
@@ -250,6 +322,11 @@ namespace pt::Ui
 			g_tile = std::clamp(viewport->Size.y * 0.13f, 100.0f, 280.0f);
 			bool       open = true;
 			const auto title = std::string(T("window.title")) + "###PictureThis";
+			// (the framework moves from button to button with the arrow keys: not in here, they're for the picture)
+			if (auto* io = GetIO(); io && (io->ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard)) {
+				io->ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+				g_io = io;
+			}
 			if (Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse)) {
 				auto&      gallery = Gallery::Get();
 				const auto now = gallery.On(target);
@@ -288,7 +365,7 @@ namespace pt::Ui
 					Dim(all->size() == 1 ? T("window.count.one") : F("window.count.other", { { "n", std::to_string(all->size()) } }).c_str());
 				}
 
-				const float bottom = GetFrameHeightWithSpacing() * 3.0f + 6.0f;
+				const float bottom = GetFrameHeightWithSpacing() * 4.0f + 6.0f;
 				if (!all || all->empty()) {
 					if (BeginChild("##none", { 0.0f, -bottom }, ImGuiChildFlags_Border)) {
 						if (all) {
@@ -345,10 +422,7 @@ namespace pt::Ui
 				}
 				BeginDisabled(size == 0);
 				const auto resize = [target](int a_size) {
-					OnGame([target, a_size]() {
-						g_size = forms::Resize(RE::TESForm::GetFormByID<RE::TESObjectREFR>(target), a_size);
-						Gallery::Get().Update();
-					});
+					OnGame([target, a_size]() { g_size = Resize(RE::TESForm::GetFormByID<RE::TESObjectREFR>(target), a_size); });
 				};
 				int shown = size ? size : 100;
 				SetNextItemWidth(Room().x * 0.35f);
@@ -368,6 +442,8 @@ namespace pt::Ui
 					resize(100);
 				}
 				EndDisabled();
+
+				Position(now, hung, all ? all.get() : nullptr, target, typing);
 
 				BeginDisabled(!hung);
 				auto fit = hung ? now->fit : static_cast<bake::Fit>(Settings::Get().fit);
@@ -520,8 +596,7 @@ namespace pt::Ui
 				OnGame([id, by = up ? forms::kSizeStep : -forms::kSizeStep]() {
 					auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
 					if (ref && forms::IsBlank(ref)) {
-						forms::Resize(ref, forms::SizeOf(ref) + by);
-						Gallery::Get().Update();
+						Resize(ref, forms::SizeOf(ref) + by);
 					}
 				});
 			}
@@ -623,6 +698,7 @@ namespace pt::Ui
 		g_size = forms::IsBlank(a_painting) ? forms::SizeOf(a_painting) : 0;
 		const float aspect = Gallery::Get().Aspect(g_target);
 		g_fits = look::ShapeOf(aspect);
+		g_aspect = aspect;
 		log::info("{:08X}: opened, its canvas {:.2f} wide for 1 high: {}", g_target.load(), aspect,
 			std::array{ "any", "square", "landscape", "portrait" }[static_cast<std::size_t>(g_fits.load())]);
 		if (!Gallery::Get().Pictures()) {
@@ -655,6 +731,9 @@ namespace pt::Ui
 		const bool open = g_window && g_window->IsOpen.load();
 		if (!open) {
 			g_typing = false;
+			if (auto* io = std::exchange(g_io, nullptr)) {
+				io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+			}
 		}
 		if (g_binding && ::GetTickCount() - g_pageAt > 500) {
 			g_binding = false;

@@ -151,33 +151,33 @@ namespace pt::files
 	{
 		// a_file: where it was listed, a_picture: its path in the pictures' folder. Each file's only looked into once, unless
 		// it's changed.
-		look::Shape ShapeOf(const fs::path& a_file, const std::wstring& a_picture)
+		float AspectOf(const fs::path& a_file, const std::wstring& a_picture)
 		{
 			struct Known
 			{
 				fs::file_time_type when;
-				look::Shape        shape;
+				float              aspect;
 			};
 			static std::map<std::wstring, Known> known;
 			std::error_code                      ec;
 			const auto                           when = fs::last_write_time(a_file, ec);
 			if (const auto it = known.find(a_picture); !ec && it != known.end() && it->second.when == when) {
-				return it->second.shape;
+				return it->second.aspect;
 			}
 			std::ifstream in(a_file, std::ios::binary);
 			if (!in) {
 				in.clear();
 				in.open(Locate(a_picture), std::ios::binary);
 			}
-			int  w = 0, h = 0;
-			auto shape = look::Shape::kAny;
+			int   w = 0, h = 0;
+			float aspect = 0.0f;
 			if (in && look::SizeOf(in, w, h)) {
-				shape = look::ShapeOf(static_cast<float>(w) / static_cast<float>(h));
+				aspect = static_cast<float>(w) / static_cast<float>(h);
 				if (!ec) {
-					known[a_picture] = { when, shape };
+					known[a_picture] = { when, aspect };
 				}
 			}
-			return shape;
+			return aspect;
 		}
 	}
 
@@ -194,7 +194,8 @@ namespace pt::files
 				}
 				const auto path = file.lexically_relative(root);
 				if (seen.insert(LowerW(path.wstring())).second) {
-					out.push_back({ path.wstring(), Narrow(path.stem().wstring()), Narrow(path.parent_path().wstring()), ShapeOf(file, path.wstring()) });
+					const float aspect = AspectOf(file, path.wstring());
+					out.push_back({ path.wstring(), Narrow(path.stem().wstring()), Narrow(path.parent_path().wstring()), look::ShapeOf(aspect), aspect });
 				}
 			}
 			log::info("'{}': {} pictures{}", Narrow(root.wstring()), out.size() - before, before ? " more" : "");
@@ -338,8 +339,21 @@ namespace pt::files
 		return true;
 	}
 
-	bool Make(const std::wstring& a_picture, float a_aspect, bake::Fit a_fit, int a_turn, bool a_sideways, int a_size, bake::Texture& a_out,
-		std::string& a_error)
+	namespace
+	{
+		// (our picture thread only)
+		std::string g_heldKey;
+		bake::Image g_held;
+	}
+
+	void PutAway()
+	{
+		g_heldKey.clear();
+		g_held = {};
+	}
+
+	bool Make(const std::wstring& a_picture, float a_aspect, bake::Fit a_fit, int a_turn, bool a_sideways, int a_size, const bake::Nudge& a_nudge,
+		bake::Texture& a_out, std::string& a_error)
 	{
 		const auto      path = Locate(a_picture);
 		std::error_code ec;
@@ -349,8 +363,11 @@ namespace pt::files
 			return false;
 		}
 		const auto changed = fs::last_write_time(path, ec).time_since_epoch().count();
-		const auto key = std::format("1|{}|{}|{}|{:.4f}|{}|{}|{}|{}", Narrow(LowerW(fs::absolute(path, ec).wstring())), bytes, changed, a_aspect,
+		auto       key = std::format("1|{}|{}|{}|{:.4f}|{}|{}|{}|{}", Narrow(LowerW(fs::absolute(path, ec).wstring())), bytes, changed, a_aspect,
 			static_cast<int>(a_fit), a_turn, a_sideways ? 1 : 0, a_size);
+		if (a_nudge != bake::Nudge{}) {  // (the others keep the names they had)
+			key += std::format("|{}|{}|{}", a_nudge.x, a_nudge.y, a_nudge.zoom);
+		}
 		const auto cached = CacheFolder().empty() ? fs::path() : CacheFolder() / std::format(L"{:016x}.ptc", bake::Hash(key));
 
 		std::vector<std::uint8_t> data;
@@ -359,11 +376,25 @@ namespace pt::files
 			return true;
 		}
 		bake::Image img;
-		if (!Decode(path, a_size * 2, img, a_error)) {
-			return false;
+		bool        keep = true;
+		const auto  which = std::format("{}|{}|{}|{}", Narrow(path.wstring()), bytes, changed, a_size);
+		if (which == g_heldKey) {
+			img = g_held;
+			keep = false;  // being moved about right now: where it ends up is kept the next time it's loaded
+		} else {
+			PutAway();
+			// (moved or zoomed: more of it, as only a part may show)
+			const int most = a_nudge == bake::Nudge{} ? a_size * 2 : std::max(a_size * 2, std::min(a_size * 4, 4096));
+			if (!Decode(path, most, img, a_error)) {
+				return false;
+			}
+			if (a_nudge != bake::Nudge{}) {
+				g_heldKey = which;
+				g_held = img;
+			}
 		}
-		a_out = bake::Make(std::move(img), a_aspect, a_fit, a_turn, a_sideways, a_size);
-		if (!cached.empty()) {
+		a_out = bake::Make(std::move(img), a_aspect, a_fit, a_turn, a_sideways, a_size, a_nudge);
+		if (keep && !cached.empty()) {
 			data = bake::Pack(a_out);
 			auto part = cached;
 			part += L".tmp";

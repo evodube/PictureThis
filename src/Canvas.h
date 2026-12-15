@@ -10,6 +10,7 @@ namespace pt::canvas
 	struct Shape
 	{
 		float aspect{ 1.0f };         // width / height
+		float units{ 100.0f };        // how long its long side is in the game, at the size it's been made
 		float u0{ 0 }, v0{ 0 }, u1{ 1 }, v1{ 1 };  // the part of the texture the canvas shows
 		bool  sideways{ false };      // the texture's u runs up and down, not across
 		bool  flipU{ false };
