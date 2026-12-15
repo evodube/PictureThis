@@ -233,9 +233,8 @@ namespace pt::Ui
 				if (!all || all->empty()) {
 					if (BeginChild("##none", { 0.0f, -bottom }, ImGuiChildFlags_Border)) {
 						if (all) {
-							std::error_code ec;
 							SayWrapped(T("window.empty"));
-							SayWrapped(Narrow(std::filesystem::absolute(Settings::Get().PicturesFolder(), ec).wstring()).c_str());
+							SayWrapped(Narrow(files::ShownFolder().wstring()).c_str());
 						} else {
 							Dim(T("window.looking"));
 						}
@@ -359,9 +358,8 @@ namespace pt::Ui
 			changed |= IsItemDeactivatedAfterEdit();
 			Tip(T("settings.reach.tip"));
 			Separator();
-			std::error_code ec;
 			Say(T("settings.folder"));
-			SayWrapped(Narrow(std::filesystem::absolute(s.PicturesFolder(), ec).wstring()).c_str());
+			SayWrapped(Narrow(files::ShownFolder().wstring()).c_str());
 			Tip(T("settings.folder.tip"));
 			if (changed) {
 				s.Save();

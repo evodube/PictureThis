@@ -14,6 +14,12 @@ namespace pt::files
 
 	[[nodiscard]] std::vector<Picture> List();
 
+	// the file itself: wherever it can really be opened
+	[[nodiscard]] std::filesystem::path Locate(const std::wstring& a_picture);
+
+	// the pictures' folder as someone would find it in Explorer
+	[[nodiscard]] const std::filesystem::path& ShownFolder();
+
 	// a_most: no need for more pixels than this along the long side. False with a_error if it can't be read.
 	[[nodiscard]] bool Decode(const std::filesystem::path& a_path, int a_most, bake::Image& a_out, std::string& a_error);
 

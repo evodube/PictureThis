@@ -1,9 +1,12 @@
 #include "../src/Bake.h"
 #include "../src/LangFile.h"
+#include "../src/Walk.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 
 using namespace pt;
 
@@ -91,6 +94,21 @@ int main()
 	CHECK(!lang::Parse("", lines, err) && !lang::Parse("{\"a\":", lines, err) && !lang::Parse("{\"a\":\"\\u12", lines, err));
 	lines.clear();
 	CHECK(lang::Parse(std::string_view("\xFF\xFE{\0\"\0a\0\"\0:\0\"\0\xE9\0\"\0}\0", 20), lines, err) && lines["a"] == "\xC3\xA9");
+
+	// folders in folders; one that isn't there doesn't stop anything
+	namespace fs = std::filesystem;
+	const auto root = fs::temp_directory_path() / "picturethis_walk";
+	fs::remove_all(root);
+	fs::create_directories(root / "a" / "b" / "c");
+	fs::create_directories(root / "empty");
+	for (const auto* f : { "1.png", "a/2.png", "a/b/c/3.png" }) std::ofstream(root / f) << "x";
+	fs::create_directory_symlink(root, root / "a" / "loop");
+	std::vector<std::pair<fs::path, std::string>> problems;
+	const auto files = files::Walk(root, problems);
+	for (const auto* f : { "1.png", "a/2.png", "a/b/c/3.png" }) CHECK(std::find(files.begin(), files.end(), root / f) != files.end());
+	CHECK(problems.empty());
+	CHECK(files::Walk(root / "nowhere", problems).empty() && problems.size() == 1);
+	fs::remove_all(root);
 
 	std::puts(g_failed ? "FAILED" : "all passed");
 	return g_failed ? 1 : 0;

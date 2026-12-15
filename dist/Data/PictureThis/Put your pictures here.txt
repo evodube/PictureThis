@@ -1,4 +1,5 @@
 Put your pictures in this folder: PNG, JPG or WEBP. Any size, any shape, any name.
-Folders work too, and become the list on the left of the window in game.
+Folders work too (folders inside folders as well), and become the list on the left of the window in game.
+Added some while the game is running? Press Refresh in the window.
 
 In Mod Organizer, open this mod's own folder (right-click it > Open in Explorer) and put them in its PictureThis folder.

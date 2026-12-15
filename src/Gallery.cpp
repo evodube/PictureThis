@@ -433,7 +433,7 @@ namespace pt
 			std::string error;
 			bool        ok = false;
 			try {
-				ok = files::Decode(Settings::Get().PicturesFolder() / picture, kThumb, img, error);
+				ok = files::Decode(files::Locate(picture), kThumb, img, error);
 			} catch (const std::exception& e) {
 				error = e.what();
 			}

@@ -2,7 +2,9 @@
 
 #include "Settings.h"
 #include "Text.h"
+#include "Walk.h"
 
+#include <Psapi.h>
 #include <ShlObj.h>
 #include <shlwapi.h>
 
@@ -66,6 +68,62 @@ namespace pt::files
 			return out;
 		}
 
+		// The pictures' folder where it really is. Mod Organizer shows the game a Data folder put together when the game
+		// starts: files added to the mod after that can be seen in it but not opened, and new folders not entered. Windows
+		// knows which file our DLL was really loaded from, and the pictures' folder is in the same mod.
+		const fs::path& ModFolder()
+		{
+			static const fs::path found = []() -> fs::path {
+				wchar_t device[2048]{};
+				if (::GetMappedFileNameW(::GetCurrentProcess(), reinterpret_cast<void*>(&ModFolder), device, static_cast<DWORD>(std::size(device))) == 0) {
+					log::warn("where the plugin is on disk: error {}", ::GetLastError());
+					return {};
+				}
+				// "\Device\HarddiskVolume3\..." to "G:\..."
+				const std::wstring_view name(device);
+				fs::path                dll;
+				for (wchar_t letter = L'A'; letter <= L'Z' && dll.empty(); ++letter) {
+					const wchar_t drive[3]{ letter, L':', L'\0' };
+					wchar_t       target[512]{};
+					if (::QueryDosDeviceW(drive, target, static_cast<DWORD>(std::size(target))) == 0) {
+						continue;
+					}
+					const std::wstring_view t(target);
+					if (!t.empty() && name.size() > t.size() && name.starts_with(t) && name[t.size()] == L'\\') {
+						dll = std::wstring(drive) + std::wstring(name.substr(t.size()));
+					}
+				}
+				const auto plugins = dll.parent_path();  // <mod>\F4SE\Plugins
+				if (dll.empty() || LowerW(plugins.filename().wstring()) != L"plugins" || LowerW(plugins.parent_path().filename().wstring()) != L"f4se") {
+					log::warn("where the plugin is on disk: '{}' isn't in F4SE\\Plugins", Narrow(device));
+					return {};
+				}
+				auto            folder = plugins.parent_path().parent_path() / L"PictureThis";
+				std::error_code ec;
+				fs::create_directories(folder, ec);
+				log::info("the pictures' folder on disk: '{}'", Narrow(folder.wstring()));
+				return folder;
+			}();
+			return found;
+		}
+
+		// Where pictures are looked for. The game's Data first: another mod can bring pictures too.
+		std::vector<fs::path> Roots()
+		{
+			std::vector<fs::path> out{ Settings::Get().PicturesFolder() };
+			if (Settings::Get().folder.empty() && !ModFolder().empty()) {
+				out.push_back(ModFolder());
+			}
+			return out;
+		}
+
+		// (Windows' own messages come in its language and code page, the log is UTF-8)
+		std::string Printable(std::string a_text)
+		{
+			std::ranges::replace_if(a_text, [](unsigned char c) { return c < 0x20 || c > 0x7E; }, '?');
+			return a_text;
+		}
+
 		bool ReadAll(const fs::path& a_path, std::vector<std::uint8_t>& a_out)
 		{
 			std::ifstream file(a_path, std::ios::binary);
@@ -79,26 +137,53 @@ namespace pt::files
 
 	std::vector<Picture> List()
 	{
-		const auto           root = Settings::Get().PicturesFolder();
-		std::vector<Picture> out;
-		std::error_code      ec;
-		fs::create_directories(root, ec);
-		ec.clear();
-		for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-			std::error_code fileError;
-			if (!it->is_regular_file(fileError) || std::ranges::find(kTypes, LowerW(it->path().extension().wstring())) == kTypes.end()) {
-				continue;
+		std::vector<Picture>   out;
+		std::set<std::wstring> seen;
+		for (const auto& root : Roots()) {
+			std::vector<std::pair<fs::path, std::string>> problems;
+			const auto                                    before = out.size();
+			for (const auto& file : Walk(root, problems)) {
+				if (std::ranges::find(kTypes, LowerW(file.extension().wstring())) == kTypes.end()) {
+					continue;
+				}
+				const auto path = file.lexically_relative(root);
+				if (seen.insert(LowerW(path.wstring())).second) {
+					out.push_back({ path.wstring(), Narrow(path.stem().wstring()), Narrow(path.parent_path().wstring()) });
+				}
 			}
-			const auto path = it->path().lexically_relative(root);
-			out.push_back({ path.wstring(), Narrow(path.stem().wstring()), Narrow(path.parent_path().wstring()) });
-		}
-		if (ec) {
-			log::warn("reading the pictures folder: {}", ec.message());
+			log::info("'{}': {} pictures{}", Narrow(root.wstring()), out.size() - before, before ? " more" : "");
+			for (const auto& [folder, why] : problems) {
+				log::info("  '{}' skipped here: {}", Narrow(folder.wstring()), Printable(why));
+			}
 		}
 		// as Explorer sorts them: picture2 before picture10
 		std::ranges::sort(out, [](const Picture& a, const Picture& b) { return ::StrCmpLogicalW(a.path.c_str(), b.path.c_str()) < 0; });
-		log::info("{} pictures in '{}'", out.size(), Narrow(root.wstring()));
 		return out;
+	}
+
+	fs::path Locate(const std::wstring& a_picture)
+	{
+		const auto roots = Roots();
+		for (const auto& root : roots) {
+			auto path = root / a_picture;
+			// (opened, not just asked after: Mod Organizer can name a file it won't open)
+			const auto file = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+				FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (file != INVALID_HANDLE_VALUE) {
+				::CloseHandle(file);
+				return path;
+			}
+		}
+		return roots.front() / a_picture;
+	}
+
+	const fs::path& ShownFolder()
+	{
+		static const fs::path folder = [] {
+			std::error_code ec;
+			return Settings::Get().folder.empty() && !ModFolder().empty() ? ModFolder() : fs::absolute(Settings::Get().PicturesFolder(), ec);
+		}();
+		return folder;
 	}
 
 	bool Decode(const fs::path& a_path, int a_most, bake::Image& a_out, std::string& a_error)
@@ -180,7 +265,7 @@ namespace pt::files
 	bool Make(const std::wstring& a_picture, float a_aspect, bake::Fit a_fit, int a_turn, bool a_sideways, int a_size, bake::Texture& a_out,
 		std::string& a_error)
 	{
-		const auto      path = Settings::Get().PicturesFolder() / a_picture;
+		const auto      path = Locate(a_picture);
 		std::error_code ec;
 		const auto      bytes = fs::file_size(path, ec);
 		if (ec) {
