@@ -17,6 +17,7 @@ namespace pt::Ui
 
 		MENU_WINDOW                g_window{ nullptr };
 		std::atomic<std::uint32_t> g_target{ 0 };
+		std::atomic<bool>          g_framed{ false };   // the target's frame can have another finish
 		std::atomic<bool>          g_typing{ false };   // the search box has the keyboard
 		std::atomic<bool>          g_binding{ false };  // the settings page is waiting for a key
 		std::atomic<DWORD>         g_pageAt{ 0 };       // ...and when that page was last drawn (closed halfway: not waiting any more)
@@ -209,7 +210,8 @@ namespace pt::Ui
 				const auto now = gallery.On(target);
 				const auto all = gallery.Pictures();
 
-				if (now) {
+				const bool hung = now && !now->picture.empty();
+				if (hung) {
 					Say(F("window.now", { { "picture", Narrow(now->picture) } }));
 				} else {
 					Dim(T("window.blank"));
@@ -230,7 +232,7 @@ namespace pt::Ui
 					Dim(all->size() == 1 ? T("window.count.one") : F("window.count.other", { { "n", std::to_string(all->size()) } }).c_str());
 				}
 
-				const float bottom = GetFrameHeightWithSpacing() + 6.0f;
+				const float bottom = GetFrameHeightWithSpacing() * 2.0f + 6.0f;
 				if (!all || all->empty()) {
 					if (BeginChild("##none", { 0.0f, -bottom }, ImGuiChildFlags_Border)) {
 						if (all) {
@@ -245,8 +247,25 @@ namespace pt::Ui
 					Pictures(*all, now, target, bottom);
 				}
 
-				BeginDisabled(!now);
-				auto fit = now ? now->fit : static_cast<bake::Fit>(Settings::Get().fit);
+				const bool framed = g_framed;
+				BeginDisabled(!framed);
+				std::array<const char*, frames::kCount> finishes{};
+				for (std::size_t i = 0; i < finishes.size(); ++i) {
+					finishes[i] = T(frames::kFinishes[i].label);
+				}
+				int finish = now ? now->frame : 0;
+				SetNextItemWidth(Room().x * 0.25f);
+				if (Combo(T("picture.frame"), &finish, finishes.data(), static_cast<int>(finishes.size()))) {
+					OnGame([target, finish]() { Gallery::Get().SetFrame(target, finish); });
+				}
+				EndDisabled();
+				if (!framed) {
+					SameLine();
+					Dim(T("picture.frame.none"));
+				}
+
+				BeginDisabled(!hung);
+				auto fit = hung ? now->fit : static_cast<bake::Fit>(Settings::Get().fit);
 				Say(T("picture.fit"));
 				SameLine();
 				if (FitButtons(fit)) {
@@ -423,6 +442,7 @@ namespace pt::Ui
 			return;
 		}
 		g_target = a_painting->GetFormID();
+		g_framed = Gallery::Get().HasFrame(g_target);
 		if (!Gallery::Get().Pictures()) {
 			Gallery::Get().Refresh();
 		}

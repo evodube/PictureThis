@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Frames.h"
+
 // One painting in the world: is it one of ours (or the game's own), where's its canvas, how does its texture lie, and
 // putting a texture on that canvas alone.
 namespace pt::canvas
@@ -42,8 +44,11 @@ namespace pt::canvas
 	// the painting whose front the player's looking at
 	[[nodiscard]] RE::NiPointer<RE::TESObjectREFR> Aimed(float a_reach);
 
-	// its canvas, if it's loaded (main thread)
-	[[nodiscard]] std::optional<Found> Find(RE::TESObjectREFR* a_ref);
+	// its canvas, if it's loaded (main thread). a_not: the frame, when that has a texture of ours on it already
+	[[nodiscard]] std::optional<Found> Find(RE::TESObjectREFR* a_ref, const RE::BSGeometry* a_not = nullptr);
+
+	// its frame, if it's one there are other finishes for, and which of the game's textures that has
+	[[nodiscard]] std::optional<Found> FindFrame(RE::TESObjectREFR* a_ref, frames::Kind& a_kind);
 
 	void               Bind(Binding& a_binding, const Found& a_found, RE::NiTexture* a_texture);
 	void               Unbind(Binding& a_binding);

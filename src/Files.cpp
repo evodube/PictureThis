@@ -342,6 +342,21 @@ namespace pt::files
 		return true;
 	}
 
+	bool ReadFinish(const std::string& a_file, bake::Texture& a_out, std::string& a_error)
+	{
+		std::ifstream in(fs::path(L"Data\\Textures\\PictureThis\\Frames") / Widen(a_file), std::ios::binary);
+		if (!in) {
+			a_error = "the file isn't there";
+			return false;
+		}
+		const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		if (!bake::ReadDds(bytes, a_out)) {
+			a_error = "not a DXT1 .dds";
+			return false;
+		}
+		return true;
+	}
+
 	void TrimCache()
 	{
 		if (CacheFolder().empty()) {

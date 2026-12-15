@@ -342,7 +342,7 @@ namespace pt::canvas
 		return best;
 	}
 
-	std::optional<Found> Find(RE::TESObjectREFR* a_ref)
+	std::optional<Found> Find(RE::TESObjectREFR* a_ref, const RE::BSGeometry* a_not)
 	{
 		auto* root = a_ref ? a_ref->Get3D() : nullptr;
 		if (!root) {
@@ -358,7 +358,7 @@ namespace pt::canvas
 		bool            named = false;
 		std::string     texture;
 		for (auto* geom : all) {
-			auto* mat = LitMaterial(ShaderOf(geom));
+			auto* mat = geom != a_not ? LitMaterial(ShaderOf(geom)) : nullptr;
 			if (!mat) {
 				continue;
 			}
@@ -393,6 +393,31 @@ namespace pt::canvas
 				s.flipV ? ", v flipped" : "", found.srgb ? "srgb" : "linear");
 		}
 		return found;
+	}
+
+	std::optional<Found> FindFrame(RE::TESObjectREFR* a_ref, frames::Kind& a_kind)
+	{
+		auto* root = a_ref ? a_ref->Get3D() : nullptr;
+		if (!root) {
+			return std::nullopt;
+		}
+		std::vector<RE::BSGeometry*> all;
+		Collect(root, all);
+		for (auto* geom : all) {
+			auto* mat = LitMaterial(ShaderOf(geom));
+			if (!mat || !mat->diffuseTexture) {
+				continue;
+			}
+			a_kind = frames::KindOf(LowerA(std::string(mat->diffuseTexture->GetName())));
+			if (a_kind != frames::Kind::kNone) {
+				Found found;  // (its texture as it lies: the other finishes are laid out the same)
+				found.root.reset(root);
+				found.geometry.reset(geom);
+				found.srgb = IsSRGB(mat->diffuseTexture.get());
+				return found;
+			}
+		}
+		return std::nullopt;
 	}
 
 	void Bind(Binding& a_binding, const Found& a_found, RE::NiTexture* a_texture)

@@ -214,6 +214,29 @@ namespace pt::bake
 		return size;
 	}
 
+	bool ReadDds(const std::vector<std::uint8_t>& a_bytes, Texture& a_tex)
+	{
+		constexpr std::size_t kHead = 128;
+		if (a_bytes.size() <= kHead || std::memcmp(a_bytes.data(), "DDS ", 4) != 0 || std::memcmp(a_bytes.data() + 84, "DXT1", 4) != 0) {
+			return false;
+		}
+		std::uint32_t h = 0, w = 0, mips = 0;
+		std::memcpy(&h, a_bytes.data() + 12, 4);
+		std::memcpy(&w, a_bytes.data() + 16, 4);
+		std::memcpy(&mips, a_bytes.data() + 28, 4);
+		mips = std::max(mips, 1u);
+		if (w < 4 || h < 4 || w > 16384 || h > 16384 || w % 4 || h % 4 || mips > 15) {
+			return false;
+		}
+		const auto size = DataSize(static_cast<int>(w), static_cast<int>(h), static_cast<int>(mips));
+		if (a_bytes.size() - kHead < size) {
+			return false;
+		}
+		a_tex = { static_cast<int>(w), static_cast<int>(h), static_cast<int>(mips),
+			std::vector<std::uint8_t>(a_bytes.begin() + kHead, a_bytes.begin() + static_cast<std::ptrdiff_t>(kHead + size)) };
+		return true;
+	}
+
 	std::vector<std::uint8_t> Pack(const Texture& a_tex)
 	{
 		const std::uint32_t       head[4]{ kMagic, static_cast<std::uint32_t>(a_tex.w), static_cast<std::uint32_t>(a_tex.h), static_cast<std::uint32_t>(a_tex.mips) };

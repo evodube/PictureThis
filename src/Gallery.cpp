@@ -63,7 +63,6 @@ namespace pt
 			}
 		}
 		const auto& hung = _now;
-		const auto  time = ::GetTickCount64();
 		std::vector<std::uint32_t> gone;
 		auto*                      player = RE::PlayerCharacter::GetSingleton();
 		for (const auto& [id, h] : hung) {
@@ -85,46 +84,24 @@ namespace pt
 				continue;
 			}
 			_where[id] = ref->GetPosition();
-			if (live != _live.end() && live->second.binding.bound) {
-				if (canvas::Intact(live->second.binding, ref)) {
-					continue;
+			if (live != _live.end()) {
+				auto& l = live->second;
+				if (l.root.get() != ref->Get3D() || (l.canvas.binding.bound && !canvas::Intact(l.canvas.binding, ref)) ||
+					(l.frame.binding.bound && !canvas::Intact(l.frame.binding, ref))) {
+					Drop(live);  // loaded again, or moved in build mode: measured afresh
+					live = _live.end();
 				}
-				Drop(live);  // loaded again, or moved in build mode: measured afresh
-				live = _live.end();
 			}
 			if (live == _live.end()) {
-				if (time < _fullUntil) {
-					continue;
-				}
-				auto found = canvas::Find(ref);
-				if (!found) {
-					continue;
-				}
 				live = _live.emplace(id, Live{}).first;
-				live->second.found = std::move(*found);
-				live->second.key = KeyOf(h, live->second.found);
-				live->second.slot = Take(live->second.key, h, live->second.found);
+				live->second.root.reset(ref->Get3D());
 			}
 			auto& l = live->second;
-			if (l.slot < 0) {
-				_live.erase(live);  // every slot in use: tried again in a while
-				_fullUntil = time + 2000;
-				continue;
+			if (!h.picture.empty()) {
+				Step(l.canvas, ref, h, l);
 			}
-			if (l.found.root.get() != ref->Get3D()) {
-				Drop(live);
-				continue;
-			}
-			State state;
-			{
-				std::scoped_lock lock(_lock);
-				state = _slots[l.slot].state;
-			}
-			if (state == State::kShown) {
-				canvas::Bind(l.binding, l.found, canvas::SlotTexture(l.slot).get());
-				if (!l.binding.bound) {
-					Drop(live);
-				}
+			if (h.frame) {
+				Step(l.frame, ref, h, l);
 			}
 		}
 		for (auto it = _live.begin(); it != _live.end();) {
@@ -143,6 +120,43 @@ namespace pt
 		}
 	}
 
+	// the canvas or the frame: found, then its texture asked for, then, once that's there, put on
+	void Gallery::Step(Part& a_part, RE::TESObjectREFR* a_ref, const Hung& a_hung, const Live& a_live)
+	{
+		if (a_part.binding.bound) {
+			return;
+		}
+		if (a_part.slot < 0) {
+			const auto time = ::GetTickCount64();
+			if (time < _fullUntil) {
+				return;
+			}
+			const bool   frame = &a_part == &a_live.frame;
+			frames::Kind kind{};
+			auto         found = frame ? canvas::FindFrame(a_ref, kind) : canvas::Find(a_ref, a_live.frame.binding.geometry.get());
+			if (!found) {
+				return;
+			}
+			a_part.slot = frame ? TakeFrame(frames::FileOf(kind, a_hung.frame), *found) : Take(a_hung, *found);
+			if (a_part.slot < 0) {
+				_fullUntil = time + 2000;  // every slot in use: tried again in a while
+				return;
+			}
+			a_part.found = std::move(*found);
+		}
+		State state;
+		{
+			std::scoped_lock lock(_lock);
+			state = _slots[a_part.slot].state;
+		}
+		if (state == State::kShown) {
+			canvas::Bind(a_part.binding, a_part.found, canvas::SlotTexture(a_part.slot).get());
+			if (!a_part.binding.bound) {
+				Clear(a_part);
+			}
+		}
+	}
+
 	void Gallery::Hang(std::uint32_t a_ref, const std::wstring& a_picture)
 	{
 		auto* ref = RefOf(a_ref);
@@ -153,7 +167,7 @@ namespace pt
 		{
 			std::scoped_lock lock(_lock);
 			auto [it, fresh] = _hung.try_emplace(a_ref);
-			if (fresh) {
+			if (fresh || it->second.picture.empty()) {
 				it->second.fit = static_cast<bake::Fit>(Settings::Get().fit);
 			}
 			it->second.picture = a_picture;
@@ -162,7 +176,7 @@ namespace pt
 			_told.erase(a_picture);
 		}
 		if (auto it = _live.find(a_ref); it != _live.end()) {
-			Drop(it);
+			Clear(it->second.canvas);
 		}
 		Update();
 	}
@@ -180,7 +194,7 @@ namespace pt
 			++_edits;
 		}
 		if (auto it = _live.find(a_ref); it != _live.end()) {
-			Drop(it);
+			Clear(it->second.canvas);
 		}
 		Update();
 	}
@@ -189,10 +203,53 @@ namespace pt
 	{
 		{
 			std::scoped_lock lock(_lock);
-			_hung.erase(a_ref);
+			const auto       it = _hung.find(a_ref);
+			if (it == _hung.end()) {
+				return;
+			}
+			it->second.picture.clear();
+			it->second.turn = 0;
+			if (!it->second.frame) {
+				_hung.erase(it);
+			}
 			++_edits;
 		}
+		if (auto it = _live.find(a_ref); it != _live.end()) {
+			Clear(it->second.canvas);
+		}
 		Update();
+	}
+
+	void Gallery::SetFrame(std::uint32_t a_ref, int a_finish)
+	{
+		auto* ref = RefOf(a_ref);
+		if (!ref || !canvas::IsPainting(ref) || a_finish < 0 || a_finish >= static_cast<int>(frames::kCount)) {
+			return;
+		}
+		log::info("{:08X}: frame {}", a_ref, a_finish);
+		{
+			std::scoped_lock lock(_lock);
+			auto&            h = _hung[a_ref];
+			h.frame = static_cast<std::uint8_t>(a_finish);
+			h.base = BaseOf(ref);
+			if (!h.frame && h.picture.empty()) {
+				_hung.erase(a_ref);
+			}
+			++_edits;
+		}
+		if (auto it = _live.find(a_ref); it != _live.end()) {
+			Clear(it->second.frame);
+		}
+		Update();
+	}
+
+	bool Gallery::HasFrame(std::uint32_t a_ref)
+	{
+		if (const auto it = _live.find(a_ref); it != _live.end() && it->second.frame.binding.bound) {
+			return true;
+		}
+		frames::Kind kind{};
+		return canvas::FindFrame(RefOf(a_ref), kind).has_value();
 	}
 
 	void Gallery::Remake()
@@ -213,13 +270,15 @@ namespace pt
 	{
 		for (auto it = _live.begin(); it != _live.end();) {
 			const auto here = it++;
-			bool       failed = false;
-			if (here->second.slot >= 0) {
-				std::scoped_lock lock(_lock);
-				failed = _slots[here->second.slot].state == State::kFailed;
-			}
-			if (failed) {
-				Drop(here);
+			for (auto* part : { &here->second.canvas, &here->second.frame }) {
+				bool failed = false;
+				if (part->slot >= 0) {
+					std::scoped_lock lock(_lock);
+					failed = _slots[part->slot].state == State::kFailed;
+				}
+				if (failed) {
+					Clear(*part);
+				}
 			}
 		}
 		{
@@ -239,20 +298,19 @@ namespace pt
 
 	void Gallery::Drop(std::map<std::uint32_t, Live>::iterator a_it)
 	{
-		canvas::Unbind(a_it->second.binding);
-		Give(a_it->second);
+		Clear(a_it->second.canvas);
+		Clear(a_it->second.frame);
 		_live.erase(a_it);
 	}
 
-	int Gallery::Take(const std::string& a_key, const Hung& a_hung, const canvas::Found& a_found)
+	int Gallery::Claim(const std::string& a_key, bool a_srgb, const std::wstring& a_picture, std::uint32_t& a_made)
 	{
-		Start();
-		std::scoped_lock lock(_lock);
-		int              free = -1;
+		int free = -1;
+		a_made = 0;
 		for (int i = 0; i < canvas::kSlots; ++i) {
 			auto& s = _slots[i];
 			if (s.state != State::kFree && s.state != State::kLeaving && s.key == a_key) {
-				++s.users;  // the same picture on another painting of this shape
+				++s.users;  // the same one on another painting of this shape
 				return i;
 			}
 			if (free < 0 && s.state == State::kFree) {
@@ -260,19 +318,59 @@ namespace pt
 			}
 		}
 		if (free < 0) {
-			if (_told.insert(a_hung.picture).second) {
-				Tell(F("message.full", { { "picture", NameOf(a_hung.picture) }, { "most", std::to_string(canvas::kSlots) } }));
+			if (_told.insert(a_picture).second) {
+				Tell(F("message.full", { { "picture", NameOf(a_picture) }, { "most", std::to_string(canvas::kSlots) } }));
 			}
 			return -1;
 		}
 		auto& s = _slots[free];
 		s.state = State::kMaking;
 		s.key = a_key;
-		s.srgb = a_found.srgb;
+		s.srgb = a_srgb;
 		s.users = 1;
 		s.made = ++_made;
 		_busy = true;
-		_jobs.push_back([this, free, made = s.made, hung = a_hung, shape = a_found.shape, size = Settings::Get().maxSize]() {
+		a_made = s.made;
+		return free;
+	}
+
+	int Gallery::TakeFrame(const std::string& a_file, const canvas::Found& a_found)
+	{
+		Start();
+		std::scoped_lock lock(_lock);
+		std::uint32_t    made = 0;
+		const int        free = Claim(std::format("frame|{}|{}", a_file, a_found.srgb ? 1 : 0), a_found.srgb, Widen(a_file), made);
+		if (!made) {
+			return free;
+		}
+		_jobs.push_back([this, free, made, file = a_file]() {
+			bake::Texture tex;
+			std::string   error;
+			const bool    ok = files::ReadFinish(file, tex, error);
+			if (!ok) {
+				log::error("Textures\\PictureThis\\Frames\\{}: {}", file, error);
+			}
+			std::scoped_lock lock2(_lock);
+			auto&            slot = _slots[free];
+			if (slot.made == made && slot.state == State::kMaking) {
+				slot.state = ok ? State::kMade : State::kFailed;
+				slot.pixels = std::move(tex);
+			}
+		});
+		_wake.notify_one();
+		return free;
+	}
+
+	int Gallery::Take(const Hung& a_hung, const canvas::Found& a_found)
+	{
+		Start();
+		std::scoped_lock lock(_lock);
+		std::uint32_t    made = 0;
+		const int        free = Claim(KeyOf(a_hung, a_found), a_found.srgb, a_hung.picture, made);
+		if (!made) {
+			return free;
+		}
+		_jobs.push_back([this, free, made, hung = a_hung, shape = a_found.shape, size = Settings::Get().maxSize]() {
 			bake::Texture tex;
 			std::string   error;
 			const auto    picture = files::Follow(hung.picture);
@@ -307,20 +405,20 @@ namespace pt
 		return free;
 	}
 
-	void Gallery::Give(Live& a_live)
+	void Gallery::Clear(Part& a_part)
 	{
-		if (a_live.slot < 0) {
-			return;
+		canvas::Unbind(a_part.binding);
+		if (a_part.slot >= 0) {
+			std::scoped_lock lock(_lock);
+			auto&            s = _slots[a_part.slot];
+			if (--s.users <= 0) {
+				s.users = 0;
+				s.state = State::kLeaving;
+				s.since = _frame;
+				_busy = true;
+			}
 		}
-		std::scoped_lock lock(_lock);
-		auto&            s = _slots[a_live.slot];
-		if (--s.users <= 0) {
-			s.users = 0;
-			s.state = State::kLeaving;
-			s.since = _frame;
-			_busy = true;
-		}
-		a_live.slot = -1;
+		a_part = {};
 	}
 
 	// ------------------------------------------------------------ the save
@@ -328,7 +426,7 @@ namespace pt
 	void Gallery::Save(const F4SE::SerializationInterface* a_intfc)
 	{
 		std::scoped_lock lock(_lock);
-		if (!a_intfc->OpenRecord(kRecord, 1)) {
+		if (!a_intfc->OpenRecord(kRecord, 2)) {
 			return;
 		}
 		a_intfc->WriteRecordData(static_cast<std::uint32_t>(_hung.size()));
@@ -338,8 +436,11 @@ namespace pt
 			a_intfc->WriteRecordData(h.base);
 			a_intfc->WriteRecordData(static_cast<std::uint8_t>(h.fit));
 			a_intfc->WriteRecordData(h.turn);
+			a_intfc->WriteRecordData(h.frame);  // (since version 2)
 			a_intfc->WriteRecordData(static_cast<std::uint16_t>(name.size()));
-			a_intfc->WriteRecordData(name.data(), static_cast<std::uint32_t>(name.size()));
+			if (!name.empty()) {
+				a_intfc->WriteRecordData(name.data(), static_cast<std::uint32_t>(name.size()));
+			}
 		}
 		log::info("saved {} pictures", _hung.size());
 	}
@@ -349,17 +450,18 @@ namespace pt
 		std::map<std::uint32_t, Hung> read;
 		std::uint32_t                 type = 0, version = 0, length = 0;
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
-			if (type != kRecord || version != 1) {
+			if (type != kRecord || version < 1 || version > 2) {
 				continue;
 			}
 			std::uint32_t count = 0;
 			a_intfc->ReadRecordData(count);
 			for (std::uint32_t i = 0; i < count; ++i) {
 				std::uint32_t id = 0, base = 0;
-				std::uint8_t  fit = 0, turn = 0;
+				std::uint8_t  fit = 0, turn = 0, frame = 0;
 				std::uint16_t size = 0;
 				if (a_intfc->ReadRecordData(id) != sizeof(id) || a_intfc->ReadRecordData(base) != sizeof(base) || a_intfc->ReadRecordData(fit) != sizeof(fit) ||
-					a_intfc->ReadRecordData(turn) != sizeof(turn) || a_intfc->ReadRecordData(size) != sizeof(size)) {
+					a_intfc->ReadRecordData(turn) != sizeof(turn) || (version > 1 && a_intfc->ReadRecordData(frame) != sizeof(frame)) ||
+					a_intfc->ReadRecordData(size) != sizeof(size)) {
 					break;
 				}
 				std::string name(size, '\0');
@@ -368,8 +470,11 @@ namespace pt
 				}
 				const auto now = a_intfc->ResolveFormID(id);
 				const auto nowBase = a_intfc->ResolveFormID(base);
-				if (now && nowBase && !name.empty()) {
-					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), *nowBase };
+				if (frame >= frames::kCount) {
+					frame = 0;
+				}
+				if (now && nowBase && (frame || !name.empty())) {
+					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), frame, *nowBase };
 				}
 			}
 		}

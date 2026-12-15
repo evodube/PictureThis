@@ -13,9 +13,10 @@ namespace pt
 {
 	struct Hung
 	{
-		std::wstring picture;
+		std::wstring picture;    // empty: only its frame's been changed
 		bake::Fit    fit{ bake::Fit::kFill };
 		std::uint8_t turn{ 0 };   // quarter turns clockwise
+		std::uint8_t frame{ 0 };  // its finish: a place in frames::kFinishes
 		std::uint32_t base{ 0 };  // the painting's base form: another object that later gets its ID isn't given its picture
 	};
 
@@ -29,6 +30,8 @@ namespace pt
 		void Hang(std::uint32_t a_ref, const std::wstring& a_picture);
 		void Change(std::uint32_t a_ref, std::optional<bake::Fit> a_fit, int a_turnBy);
 		void TakeDown(std::uint32_t a_ref);
+		void SetFrame(std::uint32_t a_ref, int a_finish);
+		[[nodiscard]] bool HasFrame(std::uint32_t a_ref);  // one that can have another finish
 		void Remake();    // the size setting changed
 		void Retry();     // the ones that couldn't be shown: maybe they can now
 		void Forget();    // a load's coming: every painting back as it was
@@ -78,13 +81,17 @@ namespace pt
 			ID3D11ShaderResourceView*        before{ nullptr };
 		};
 
-		struct Live
+		struct Part
 		{
 			canvas::Binding binding;
 			int             slot{ -1 };
-			std::string     key;     // what the slot was asked for
 			canvas::Found   found;   // measured, waiting for its texture
-			bool            seen{ false };
+		};
+
+		struct Live
+		{
+			RE::NiPointer<RE::NiAVObject> root;
+			Part                          canvas, frame;
 		};
 
 		struct Mini
@@ -96,8 +103,11 @@ namespace pt
 			std::uint64_t                    used{ 0 };
 		};
 
-		int  Take(const std::string& a_key, const Hung& a_hung, const canvas::Found& a_found);  // a slot, or -1
-		void Give(Live& a_live);
+		void Step(Part& a_part, RE::TESObjectREFR* a_ref, const Hung& a_hung, const Live& a_live);
+		int  Claim(const std::string& a_key, bool a_srgb, const std::wstring& a_picture, std::uint32_t& a_made);  // (_lock held) a slot, or -1
+		int  Take(const Hung& a_hung, const canvas::Found& a_found);          // the picture's
+		int  TakeFrame(const std::string& a_file, const canvas::Found& a_found);
+		void Clear(Part& a_part);
 		void Drop(std::map<std::uint32_t, Live>::iterator a_it);
 		void Work();
 		void WorkThumbs();

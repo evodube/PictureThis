@@ -8,6 +8,7 @@ press **P** (or activate it), and choose a picture. No Creation Kit, no DDS file
   Each holds its own picture, however many you build.
 - The game's own paintings of the same models work too, wherever they stand as objects of their own.
 - PNG, JPG and WEBP (stills), in `Data\PictureThis` or any folder you name in the INI.
+- The wooden frames come in ten more finishes (ash to ebony, black, white), chosen next to the picture.
 - Fill, whole picture or stretch; quarter turns for paintings hung on their side.
 - Kept with the save. Pictures are only in video memory while their painting is loaded.
 
@@ -24,11 +25,13 @@ compressed to BC1 on a thread of their own (`src/Files.cpp`, `src/Bake.cpp`), an
 | | |
 |---|---|
 | `src/Gallery` | which painting has what, the save, the textures |
+| `src/Frames` | the frames' finishes |
 | `src/Ui` | the window, the settings page, the key |
 | `tools/make_esl.py` | writes PictureThis.esl (the blanks and the build menu) |
 | `tools/make_nif.py` | wrote `dist/Data/Meshes` and `Materials`, from the game's own models |
 | `tools/make_lang.py` | writes `Lang/en.json` from `src/Strings.inc` |
-| `tests/` | run anywhere: `g++ -std=c++20 -Ithird_party tests/bake_test.cpp src/Bake.cpp src/LangFile.cpp` |
+| `tests/` | run anywhere: `g++ -std=c++20 -Ithird_party tests/bake_test.cpp src/Bake.cpp src/Frames.cpp src/LangFile.cpp` |
 
 Built by GitHub Actions (xmake, [CommonLibF4](https://github.com/Dear-Modding-FO4/commonlibf4)). GPL-3.0.
+The frame finishes are from [FRAMED](https://www.nexusmods.com/fallout4/mods/70034) by Glitchfinder, unchanged.
 `third_party/stb_dxt.h` is by Fabian Giesen and Sean Barrett (public domain / MIT).

@@ -1,4 +1,5 @@
 #include "../src/Bake.h"
+#include "../src/Frames.h"
 #include "../src/LangFile.h"
 #include "../src/Walk.h"
 
@@ -109,6 +110,21 @@ int main()
 	CHECK(problems.empty());
 	CHECK(files::Walk(root / "nowhere", problems).empty() && problems.size() == 1);
 	fs::remove_all(root);
+
+	// the frames' finishes: each one there for every kind of frame, and readable (run from the repo's folder)
+	using frames::Kind;
+	for (const auto kind : { Kind::kWood, Kind::kGeneric, Kind::kDresser, Kind::kCrib }) {
+		CHECK(frames::FileOf(kind, 0).empty());
+		for (int i = 1; i < static_cast<int>(frames::kFinishes.size()); ++i) {
+			std::ifstream                   in("dist/Data/Textures/PictureThis/Frames/" + frames::FileOf(kind, i), std::ios::binary);
+			const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+			bake::Texture                   tex;
+			CHECK(bake::ReadDds(bytes, tex) && tex.w >= 512 && tex.mips >= 10 && tex.data.size() == bake::DataSize(tex.w, tex.h, tex.mips));
+			CHECK(!bake::ReadDds({ bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(bytes.size() / 2) }, tex));
+		}
+	}
+	CHECK(frames::KindOf("textures/setdressing/woodframes01_d.dds") == Kind::kWood && frames::KindOf("setdressing\\prewarwoodframes01_d.dds") == Kind::kWood);
+	CHECK(frames::KindOf("setdressing/paintingcanvas01_d.dds") == Kind::kNone && frames::KindOf("") == Kind::kNone && frames::FileOf(Kind::kNone, 3).empty());
 
 	std::puts(g_failed ? "FAILED" : "all passed");
 	return g_failed ? 1 : 0;
