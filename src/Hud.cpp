@@ -630,7 +630,7 @@ namespace pt::Hud
 			Pen::PopClipRect(g_pen);
 			// more of them that way
 			for (const int way : { -1, 1 }) {
-				if (way < 0 ? g_scrollTo > 1.0f : g_scrollTo < most - 1.0f) {
+				if (all > view && (way < 0 ? g_scrollTo > 1.0f : g_scrollTo < most - 1.0f)) {
 					const float x = way < 0 ? a_x0 - 34.0f * g_k : a_x1 + 34.0f * g_k, w = 24.0f * g_k;
 					bool        hot = false;
 					if (Hit(way < 0 ? "##before" : "##after", x - w, a_y, x + w, a_y + a_height, &hot)) {
