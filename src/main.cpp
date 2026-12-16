@@ -5,6 +5,7 @@
 #include "MenuWatch.h"
 #include "Renderer.h"
 #include "Settings.h"
+#include "Sizes.h"
 #include "Ui.h"
 
 namespace
@@ -28,6 +29,7 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPreLoadGame:
 			pt::Gallery::Get().Forget();
+			pt::sizes::Forget();
 			break;
 		case F4SE::MessagingInterface::kPostLoadGame:
 		case F4SE::MessagingInterface::kNewGame:

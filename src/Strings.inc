@@ -67,7 +67,7 @@ LINE("settings.key.tip", "Look at a painting and press it, in build mode or out 
 LINE("settings.reach", "Reach")
 LINE("settings.reach.tip", "From how far away the key finds a painting.")
 LINE("settings.wheel", "Shift + mouse wheel resizes")
-LINE("settings.wheel.tip", "In build mode: look at something from the Picture This menu, hold Shift and turn the mouse wheel.")
+LINE("settings.wheel.tip", "In build mode: hold or look at something from the Picture This menu, hold Shift and turn the mouse wheel.")
 LINE("settings.fit", "New pictures")
 LINE("settings.size", "Picture size")
 LINE("settings.size.tip", "The most pixels along a picture's long side. Smaller uses less video memory. Frames smaller than the museum's get fewer by themselves, and small pictures are never blown up.")

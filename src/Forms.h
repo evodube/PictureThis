@@ -28,21 +28,11 @@ namespace pt::forms
 
 	[[nodiscard]] inline int SizeOf(const RE::TESObjectREFR* a_ref) { return a_ref ? a_ref->refScale : 100; }
 
-	// The one being placed or moved in build mode right now: the game has its model in hand, so it's left alone
+	// The one being placed or moved in build mode right now: the game has its model in hand
 	[[nodiscard]] inline bool IsHeld(const RE::TESObjectREFR* a_ref)
 	{
 		const auto* held = RE::Workshop::GetPlacementItem();
 		return held && *held && held->get().get() == a_ref;
-	}
-
-	// (the game keeps it with the save, and loads the model again where it needs to: the picture's put back by itself)
-	inline int Resize(RE::TESObjectREFR* a_ref, int a_percent)
-	{
-		const int size = std::clamp(a_percent, kSmallest, kBiggest);
-		if (a_ref && size != SizeOf(a_ref) && !IsHeld(a_ref)) {
-			a_ref->SetScale(static_cast<float>(size) / 100.0f);
-		}
-		return SizeOf(a_ref);
 	}
 
 	// Decorations > Picture This, after Wall Decorations. Put in when the game's data is loaded, not by overriding the

@@ -243,7 +243,7 @@ namespace pt
 
 	void Gallery::Resized(std::uint32_t a_ref, float a_by)
 	{
-		// (where the game loads the model again for it, it's measured afresh anyway)
+		// (where the game loads the model again for it later, it's measured afresh anyway)
 		if (auto it = _live.find(a_ref); it != _live.end() && it->second.canvas.binding.bound) {
 			it->second.canvas.found.shape.units *= a_by;
 			Renew(a_ref, [](Hung&) {});

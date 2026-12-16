@@ -67,7 +67,7 @@
   "settings.reach": "Reach",
   "settings.reach.tip": "From how far away the key finds a painting.",
   "settings.wheel": "Shift + mouse wheel resizes",
-  "settings.wheel.tip": "In build mode: look at something from the Picture This menu, hold Shift and turn the mouse wheel.",
+  "settings.wheel.tip": "In build mode: hold or look at something from the Picture This menu, hold Shift and turn the mouse wheel.",
   "settings.fit": "New pictures",
   "settings.size": "Picture size",
   "settings.size.tip": "The most pixels along a picture's long side. Smaller uses less video memory. Frames smaller than the museum's get fewer by themselves, and small pictures are never blown up.",

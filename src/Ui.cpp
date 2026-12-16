@@ -6,8 +6,10 @@
 #include "Lang.h"
 #include "MenuWatch.h"
 #include "Settings.h"
+#include "Sizes.h"
 #include "Tasks.h"
 #include "Text.h"
+#include "Wheel.h"
 
 namespace pt::Ui
 {
@@ -19,7 +21,7 @@ namespace pt::Ui
 		std::atomic<std::uint32_t> g_target{ 0 };
 		std::atomic<bool>          g_framed{ false };   // the target's frame can have another finish
 		std::atomic<int>           g_size{ 0 };         // the target's, in percent; 0: not one of ours, its size isn't ours to change
-		std::atomic<std::uint32_t> g_wheel{ 0 };        // build mode, Shift held: the blank the wheel makes bigger or smaller
+		std::atomic<bool>          g_shift{ false };    // Shift's held in build mode: the wheel makes a blank bigger or smaller
 		std::atomic<DWORD>         g_pressed{ 0 };      // when the game's Activate was pressed, until it's been seen to
 		std::atomic<DWORD>         g_activated{ 0 };    // when the player last activated anything that isn't a blank
 		std::atomic<float>         g_aspect{ 0.0f };    // the target's canvas, width / height
@@ -64,17 +66,6 @@ namespace pt::Ui
 			PushTextWrapPos(0.0f);
 			Say(a_text);
 			PopTextWrapPos();
-		}
-
-		// (the game's thread) percent; what it is then
-		int Resize(RE::TESObjectREFR* a_ref, int a_percent)
-		{
-			const int was = forms::SizeOf(a_ref), now = forms::Resize(a_ref, a_percent);
-			if (a_ref && now != was && was > 0) {
-				Gallery::Get().Resized(a_ref->GetFormID(), static_cast<float>(now) / static_cast<float>(was));
-				Gallery::Get().Update();
-			}
-			return now;
 		}
 
 		bool FitButtons(bake::Fit& a_fit)
@@ -422,7 +413,7 @@ namespace pt::Ui
 				}
 				BeginDisabled(size == 0);
 				const auto resize = [target](int a_size) {
-					OnGame([target, a_size]() { g_size = Resize(RE::TESForm::GetFormByID<RE::TESObjectREFR>(target), a_size); });
+					OnGame([target, a_size]() { g_size = sizes::Change(RE::TESForm::GetFormByID<RE::TESObjectREFR>(target), a_size); });
 				};
 				int shown = size ? size : 100;
 				SetNextItemWidth(Room().x * 0.35f);
@@ -584,37 +575,33 @@ namespace pt::Ui
 					g_pressed = std::max<DWORD>(::GetTickCount(), 1);
 				}
 			}
-			const auto id = g_wheel.load();
-			if (!id || *a_event->device != RE::INPUT_DEVICE::kMouse) {
-				return false;
-			}
-			const bool  up = button->idCode == std::to_underlying(RE::BS_BUTTON_CODE::kWheelUp);
-			if (!up && button->idCode != std::to_underlying(RE::BS_BUTTON_CODE::kWheelDown)) {
-				return false;
-			}
-			if (button->value != 0.0f) {
-				OnGame([id, by = up ? forms::kSizeStep : -forms::kSizeStep]() {
-					auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
-					if (ref && forms::IsBlank(ref)) {
-						Resize(ref, forms::SizeOf(ref) + by);
-					}
-				});
-			}
-			return true;
+			return false;
 		}
 
-		// build mode with Shift held: which blank is being looked at
+		// (in the middle of the game handing out the frame's input: the resizing waits for its turn)
+		void WheelTurned(bool a_up)
+		{
+			OnGame([by = a_up ? forms::kSizeStep : -forms::kSizeStep]() {
+				if (const auto ref = sizes::Target()) {
+					sizes::Change(ref.get(), forms::SizeOf(ref.get()) + by);
+				}
+			});
+		}
+
+		// build mode with Shift held: is there a blank for the wheel to resize? (if not, the wheel's the game's as ever)
 		void LookForWheel()
 		{
-			const auto painting = canvas::Aimed(Settings::Get().reach);
-			const auto id = painting && forms::IsBlank(painting.get()) && !forms::IsHeld(painting.get()) ? painting->GetFormID() : 0;
-			if (id && !g_wheel) {
-				static bool told = false;
-				if (!std::exchange(told, true)) {
-					log::info("{:08X}: Shift held in build mode: the wheel makes it bigger or smaller (now {}%)", id, forms::SizeOf(painting.get()));
+			const auto  ref = sizes::Target();
+			static bool told[2]{};
+			if (!std::exchange(told[ref ? 1 : 0], true)) {
+				if (ref) {
+					log::info("{:08X}: Shift held in build mode: the wheel makes it bigger or smaller (now {}%{})", ref->GetFormID(),
+						forms::SizeOf(ref.get()), forms::IsHeld(ref.get()) ? ", in hand" : "");
+				} else {
+					log::info("Shift held in build mode, but there's no blank in hand or in front of you");
 				}
 			}
-			g_wheel = menus::Workshop() ? id : 0;
+			wheel::Take(ref && g_shift);
 		}
 
 		struct ActivateSink final : RE::BSTEventSink<RE::TESActivateEvent>
@@ -662,6 +649,7 @@ namespace pt::Ui
 
 	void Register()
 	{
+		wheel::Install(WheelTurned);
 		static bool page = false;
 		const auto  host = F4SEMenuFramework_GetHostModule();
 		if (!host || !::GetProcAddress(host, "AddWindow")) {
@@ -678,7 +666,7 @@ namespace pt::Ui
 			if (::GetProcAddress(host, "RegisterInpoutEvent")) {  // (spelled so in the framework)
 				F4SEMenuFramework::AddInputEvent(OnInput);
 			} else {
-				log::info("this F4SE Menu Framework doesn't pass on the mouse wheel: size only in the window");
+				log::info("this F4SE Menu Framework doesn't pass on keys: a blank only opens when the game activates it");
 			}
 		}
 	}
@@ -749,8 +737,9 @@ namespace pt::Ui
 		static std::atomic<bool> looking{ false };
 		const bool shift = owner == ::GetCurrentProcessId() && (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 		if (!shift || !Settings::Get().wheel || open || !menus::Workshop() || menus::Blocking()) {
-			g_wheel = 0;
-		} else if (now - looked >= 80 && !looking.exchange(true)) {
+			g_shift = false;
+			wheel::Take(false);
+		} else if (g_shift = true; now - looked >= 80 && !looking.exchange(true)) {
 			looked = now;
 			OnGame([]() {
 				looking = false;
@@ -770,6 +759,7 @@ namespace pt::Ui
 			last = now;
 			OnGame([]() {
 				queued = false;
+				sizes::Tick();
 				Gallery::Get().Update();
 			});
 		}
