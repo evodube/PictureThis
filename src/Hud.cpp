@@ -459,8 +459,6 @@ namespace pt::Hud
 			return a_by && on != a_tabs.end() && n > 1 ? (static_cast<int>(on - a_tabs.begin()) + a_by + n) % n : a_clicked;
 		}
 
-		float g_slide = -1.0f;  // the last line's bar is being pulled: how far along, 0 to 1
-
 		// one line of the panel: what it is, what it's set to, and the arrows either side. -1 or 1 where one's been clicked
 		int Row(const char* a_id, const char* a_label, const std::string& a_value, float a_x0, float a_x1, float& a_y, bool a_can, float a_bar = -1.0f, float a_words = 128.0f)
 		{
@@ -492,33 +490,13 @@ namespace pt::Hud
 			}
 			const float x = (left + right) * 0.5f, room = right - left - arrow * 2;
 			Write(Fit(a_value, 24.0f, room), 24.0f, x, a_bar >= 0.0f ? mid - 6.0f * g_k : mid, colour, 0);
-			g_slide = -1.0f;
 			if (a_bar >= 0.0f) {
 				const float y = mid + 13.0f * g_k, x0 = x - room * 0.5f + 8.0f * g_k, x1 = x + room * 0.5f - 8.0f * g_k;
 				Box(x0, y, x1, y + 5.0f * g_k, lit ? Black(90) : g_dim);
 				Box(x0, y, x0 + (x1 - x0) * std::clamp(a_bar, 0.0f, 1.0f), y + 5.0f * g_k, colour);
-				PushID(a_id);
-				Hit("##bar", x0, a_y, x1, a_y + h);
-				if (a_can && IsItemActive()) {
-					ImVec2 mouse{};
-					GetMousePos(&mouse);
-					g_slide = std::clamp((mouse.x - x0) / (x1 - x0), 0.0f, 1.0f);
-				}
-				if (a_can && (g_slide >= 0.0f || Over(x0, a_y, x1, a_y + h))) {
-					const float at = x0 + (x1 - x0) * std::clamp(a_bar, 0.0f, 1.0f);
-					Box(at - 5.0f * g_k, y - 5.0f * g_k, at + 5.0f * g_k, y + 10.0f * g_k, colour);
-				}
-				PopID();
 			}
 			a_y += h;
 			return by;
-		}
-
-		// what a line with a bar comes to: pulled along, or a step that way
-		int Stepped(int a_now, int a_by, int a_step, int a_least, int a_most)
-		{
-			const int to = g_slide >= 0.0f ? static_cast<int>(std::lround((a_least + g_slide * (a_most - a_least)) / a_step)) * a_step : a_now + a_by * a_step;
-			return std::clamp(to, a_least, a_most);
 		}
 
 		// the pictures, side by side: the one clicked, or null
@@ -778,13 +756,13 @@ namespace pt::Hud
 			}
 			const int zoom = hung ? now->nudge.zoom : 100;
 			int by = Row("zoom", "picture.zoom", std::format("{}%", zoom), left, x1, y, hung, static_cast<float>(zoom - 100) / (bake::kMostZoom - 100));
-			if (const int next = Stepped(zoom, by, 10, 100, bake::kMostZoom); hung && next != zoom && (by || g_slide >= 0.0f)) {
+			if (const int next = std::clamp(zoom + by * 10, 100, bake::kMostZoom); hung && next != zoom) {
 				OnGame([target, next]() { Gallery::Get().Zoom(target, next); });
 			}
 			const int size = a_scene.size;
 			by = Row("size", "picture.size", size ? std::format("{}%", size) : "-", left, x1, y, size > 0,
 				size ? static_cast<float>(size - forms::kSmallest) / (forms::kBiggest - forms::kSmallest) : 0.0f);
-			if (const int next = Stepped(size, by, forms::kSizeStep, forms::kSmallest, forms::kBiggest); size > 0 && next != size && (by || g_slide >= 0.0f)) {
+			if (const int next = std::clamp(size + by * forms::kSizeStep, forms::kSmallest, forms::kBiggest); size > 0 && next != size) {
 				a_scene.size = next;
 				OnGame([target, next]() { sizes::Change(RE::TESForm::GetFormByID<RE::TESObjectREFR>(target), next); });
 			}
@@ -865,13 +843,9 @@ namespace pt::Hud
 				y += head;
 				PushID(a_id);
 				int by = Row("size", "hud.size", std::format("{}%", a_size), left, right, y, true, static_cast<float>(a_size - kLeastMenu) / (kMostMenu - kLeastMenu), 190.0f);
-				if (by || g_slide >= 0.0f) {
-					a_size = Stepped(a_size, by, 5, kLeastMenu, kMostMenu);
-				}
+				a_size = std::clamp(a_size + by * 5, kLeastMenu, kMostMenu);
 				by = Row("back", "hud.back", std::format("{}%", a_back), left, right, y, true, static_cast<float>(a_back) / 100.0f, 190.0f);
-				if (by || g_slide >= 0.0f) {
-					a_back = Stepped(a_back, by, 10, 0, 100);
-				}
+				a_back = std::clamp(a_back + by * 10, 0, 100);
 				PopID();
 			};
 			half("hud.top", "top", settings.topSize, settings.topBack);
