@@ -15,6 +15,7 @@ namespace pt::sizes
 			RE::ObjectRefHandle ref;
 			int                 from;  // the size the game last gave it
 			std::uint64_t       when;  // last changed
+			float               shown{ 0.0f };  // the size its model was given in the world
 		};
 		std::vector<Pending> g_pending;
 
@@ -67,6 +68,9 @@ namespace pt::sizes
 			for (const auto& p : a_places) {
 				p.piece->world = p.world;
 				p.piece->worldBound = p.bound;
+				// where it was the frame before, as the game tells anti-aliasing, upscaling and frame generation. For what never
+				// moves it's never brought up to date: they'd see it on its way from the old size to this one in every frame
+				p.piece->previousWorld = p.world;
 			}
 			if (!a_places.empty()) {
 				canvas::Redrawn(a_places.front().piece);
@@ -130,6 +134,10 @@ namespace pt::sizes
 			it->when = ::GetTickCount64();
 		}
 		Show(a_ref, now);
+		if (const auto* root = a_ref->Get3D()) {
+			const auto mine = std::ranges::find_if(g_pending, [&](const Pending& a_p) { return a_p.ref == handle; });
+			mine->shown = root->world.scale;
+		}
 		Gallery::Get().Resized(a_ref->GetFormID(), static_cast<float>(now) / static_cast<float>(was));
 		return now;
 	}
@@ -163,6 +171,14 @@ namespace pt::sizes
 		});
 		g_busy = !g_away.empty();
 		if (a_choosing) {
+			for (auto& p : g_pending) {
+				const auto  ref = p.ref.get();
+				const auto* root = ref ? ref->Get3D() : nullptr;
+				if (root && p.shown > 0.0f && std::abs(root->world.scale - p.shown) > 0.001f) {
+					log::info("{:08X}: the game changed its size on screen: {:.3f}, not {:.3f}", ref->GetFormID(), root->world.scale, p.shown);
+					p.shown = 0.0f;
+				}
+			}
 			return;
 		}
 		std::erase_if(g_pending, [&](const Pending& a_p) {
