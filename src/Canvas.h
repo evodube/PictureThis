@@ -57,6 +57,7 @@ namespace pt::canvas
 	// its frame, if it's one there are other finishes for, and which of the game's textures that has
 	[[nodiscard]] std::optional<Found> FindFrame(RE::TESObjectREFR* a_ref, frames::Kind& a_kind);
 
+	void               Redrawn(RE::NiAVObject* a_root);  // all of it has changed: no old draw commands kept
 	void               Bind(Binding& a_binding, const Found& a_found, RE::NiTexture* a_texture);
 	void               Unbind(Binding& a_binding);
 	[[nodiscard]] bool Intact(const Binding& a_binding, RE::TESObjectREFR* a_ref);  // still showing what we put there

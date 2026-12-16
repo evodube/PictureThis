@@ -469,6 +469,17 @@ namespace pt::canvas
 		return std::nullopt;
 	}
 
+	void Redrawn(RE::NiAVObject* a_root)
+	{
+		std::vector<RE::BSGeometry*> all;
+		Collect(a_root, all);
+		for (auto* geom : all) {
+			if (auto* prop = ShaderOf(geom)) {
+				Redraw(prop);
+			}
+		}
+	}
+
 	void Bind(Binding& a_binding, const Found& a_found, RE::NiTexture* a_texture)
 	{
 		Unbind(a_binding);

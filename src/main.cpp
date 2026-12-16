@@ -27,6 +27,9 @@ namespace
 			pt::Ui::Register();
 			pt::Ui::Listen();
 			break;
+		case F4SE::MessagingInterface::kPreSaveGame:
+			pt::sizes::Finish();
+			break;
 		case F4SE::MessagingInterface::kPreLoadGame:
 			pt::Gallery::Get().Forget();
 			pt::sizes::Forget();

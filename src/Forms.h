@@ -7,6 +7,7 @@ namespace pt::forms
 	inline constexpr std::uint32_t kFirstBlank = 0x800, kLastBlank = 0x832;  // the game's models
 	inline constexpr std::uint32_t kFirstOwn = 0x890, kLastOwn = 0x8CF;      // our own
 	inline constexpr std::uint32_t kCleanCanvas[2] = { 0x8AC, 0x8AD };       // ...Canvas 1 and 2 (Clean): the game's models, but white
+	inline constexpr std::uint32_t kLitPosters[2] = { 0x89A, 0x89B };
 	inline constexpr std::uint32_t kMenuList = 0x885;
 	inline constexpr std::uint32_t kLitMenu = 0x911;  // KYWD: the lit posters, Contraptions' frames
 	inline constexpr auto          kContraptions = "DLCworkshop02.esm"sv;

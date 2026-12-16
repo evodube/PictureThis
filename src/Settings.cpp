@@ -45,6 +45,13 @@ namespace pt
 		maxSize = size < 1024 ? 512 : size < 2048 ? 1024 : 2048;
 		wheel = Number(L"General", L"bWheelResizes", wheel ? 1.0f : 0.0f, 0, 1) >= 0.5f;
 		menu = static_cast<int>(Number(L"General", L"iMenu", static_cast<float>(menu), 0, 1));
+		const auto percent = [](const wchar_t* a_key, int a_default, int a_least, int a_most) {
+			return static_cast<int>(Number(L"Menu", a_key, static_cast<float>(a_default), static_cast<float>(a_least), static_cast<float>(a_most)));
+		};
+		topSize = percent(L"iTopSize", topSize, kLeastMenu, kMostMenu);
+		topBack = percent(L"iTopBackground", topBack, 0, 100);
+		bottomSize = percent(L"iBottomSize", bottomSize, kLeastMenu, kMostMenu);
+		bottomBack = percent(L"iBottomBackground", bottomBack, 0, 100);
 		folder = Read(L"General", L"sPicturesFolder", L"");
 		language = Narrow(Read(L"General", L"sLanguage", L""));
 		log::info("settings: key {:#x}, pictures up to {} px, folder '{}'", key, maxSize, Narrow(PicturesFolder().wstring()));
@@ -60,6 +67,10 @@ namespace pt
 		put(L"General", L"iFit", std::to_wstring(fit));
 		put(L"General", L"iMaxSize", std::to_wstring(maxSize));
 		put(L"General", L"iMenu", std::to_wstring(menu));
+		put(L"Menu", L"iTopSize", std::to_wstring(topSize));
+		put(L"Menu", L"iTopBackground", std::to_wstring(topBack));
+		put(L"Menu", L"iBottomSize", std::to_wstring(bottomSize));
+		put(L"Menu", L"iBottomBackground", std::to_wstring(bottomBack));
 		put(L"General", L"bWheelResizes", wheel ? L"1" : L"0");
 	}
 

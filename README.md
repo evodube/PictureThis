@@ -15,7 +15,8 @@ press **P** (or activate it), and choose a picture. No Creation Kit, no DDS file
 - The wooden frames come in ten more finishes (ash to ebony, black, white), chosen next to the picture.
 - Sorted by shape by themselves (square, landscape, portrait), in every folder: the window opens on the ones that fit the frame.
 - The canvas, sides and back too, is the game's old one or clean white (the clean frames and canvases start that way).
-- Move it about on its canvas (arrow keys) and zoom in.
+- Move it about on its canvas and zoom in.
+- Keyboard and mouse or a controller.
 - Small frames get small textures: the size you choose is for the museum frames and bigger.
 - Fill, whole picture or stretch; quarter turns for paintings hung on their side.
 - Kept with the save. Pictures are only in video memory while their painting is loaded.

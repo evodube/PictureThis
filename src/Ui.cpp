@@ -27,7 +27,6 @@ namespace pt::Ui
 		std::atomic<DWORD>         g_pressed{ 0 };      // when the game's Activate was pressed, until it's been seen to
 		std::atomic<DWORD>         g_activated{ 0 };    // when the player last activated anything that isn't a blank
 		std::atomic<float>         g_aspect{ 0.0f };    // the target's canvas, width / height
-		ImGuiIO*                   g_io{ nullptr };     // the framework's, while its own use of the arrow keys is off for ours
 		std::atomic<look::Shape>   g_fits{ look::Shape::kAny };  // the shape of the target's canvas
 		std::atomic<bool>          g_typing{ false };   // the search box has the keyboard
 		std::atomic<bool>          g_binding{ false };  // the settings page is waiting for a key
@@ -130,8 +129,8 @@ namespace pt::Ui
 			return clicked;
 		}
 
-		// Moving the picture about on its canvas: the arrows here or on the keyboard, and zooming in
-		void Position(const std::optional<Hung>& a_now, bool a_hung, const std::vector<files::Picture>* a_all, std::uint32_t a_target, bool a_typing)
+		// Moving the picture about on its canvas: the arrows here, and zooming in
+		void Position(const std::optional<Hung>& a_now, bool a_hung, const std::vector<files::Picture>* a_all, std::uint32_t a_target)
 		{
 			// is there anything to move, this way and that? (not known: there may be)
 			float across = 2.0f, down = 2.0f;
@@ -146,17 +145,15 @@ namespace pt::Ui
 			{
 				const char* id;
 				ImGuiDir    dir;
-				ImGuiKey    key;
 				int         right, down;
 			};
 			static constexpr std::array<Way, 4> kWays{ {
-				{ "##left", ImGuiDir_Left, ImGuiKey_LeftArrow, -1, 0 },
-				{ "##right", ImGuiDir_Right, ImGuiKey_RightArrow, 1, 0 },
-				{ "##up", ImGuiDir_Up, ImGuiKey_UpArrow, 0, -1 },
-				{ "##down", ImGuiDir_Down, ImGuiKey_DownArrow, 0, 1 },
+				{ "##left", ImGuiDir_Left, -1, 0 },
+				{ "##right", ImGuiDir_Right, 1, 0 },
+				{ "##up", ImGuiDir_Up, 0, -1 },
+				{ "##down", ImGuiDir_Down, 0, 1 },
 			} };
 			Say(T("picture.position"));
-			const bool keys = !a_typing && !IsAnyItemActive();
 			PushButtonRepeat(true);
 			for (const auto& way : kWays) {
 				const bool can = way.right ? sideways : upright;
@@ -167,7 +164,7 @@ namespace pt::Ui
 				if (IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
 					SetTooltip("%s", T(can || !a_hung ? "picture.position.tip" : "picture.position.fits"));
 				}
-				if (can && (clicked || (keys && IsKeyPressed(way.key, true)))) {
+				if (can && clicked) {
 					constexpr int kStep = 5;
 					OnGame([a_target, r = way.right * kStep, d = way.down * kStep]() { Gallery::Get().Push(a_target, r, d); });
 				}
@@ -324,11 +321,6 @@ namespace pt::Ui
 			g_tile = std::clamp(viewport->Size.y * 0.13f, 100.0f, 280.0f);
 			bool       open = true;
 			const auto title = std::string(T("window.title")) + "###PictureThis";
-			// (the framework moves from button to button with the arrow keys: not in here, they're for the picture)
-			if (auto* io = GetIO(); io && (io->ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard)) {
-				io->ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
-				g_io = io;
-			}
 			if (Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse)) {
 				auto&      gallery = Gallery::Get();
 				const auto now = gallery.On(target);
@@ -455,7 +447,7 @@ namespace pt::Ui
 				}
 				EndDisabled();
 
-				Position(now, hung, all ? all.get() : nullptr, target, typing);
+				Position(now, hung, all ? all.get() : nullptr, target);
 
 				BeginDisabled(!hung);
 				auto fit = hung ? now->fit : static_cast<bake::Fit>(Settings::Get().fit);
@@ -563,6 +555,25 @@ namespace pt::Ui
 					changed = true;
 				}
 			}
+			BeginDisabled(s.menu != 0);
+			const auto half = [&](const char* a_title, int& a_size, int& a_back) {
+				Say(T(a_title));
+				PushID(a_title);
+				SetNextItemWidth(Room().x * 0.3f);
+				SliderInt(T("hud.size"), &a_size, kLeastMenu, kMostMenu, "%d%%");
+				changed |= IsItemDeactivatedAfterEdit();
+				a_size = std::clamp(a_size, kLeastMenu, kMostMenu);
+				SameLine();
+				SetNextItemWidth(Room().x * 0.5f);
+				SliderInt(T("hud.back"), &a_back, 0, 100, "%d%%");
+				changed |= IsItemDeactivatedAfterEdit();
+				a_back = std::clamp(a_back, 0, 100);
+				PopID();
+			};
+			half("hud.top", s.topSize, s.topBack);
+			half("hud.bottom", s.bottomSize, s.bottomBack);
+			EndDisabled();
+			Separator();
 			Say(T("settings.fit"));
 			SameLine();
 			auto fit = static_cast<bake::Fit>(s.fit);
@@ -749,9 +760,6 @@ namespace pt::Ui
 		const bool open = g_window && g_window->IsOpen.load();
 		if (!open) {
 			g_typing = false;
-			if (auto* io = std::exchange(g_io, nullptr)) {
-				io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-			}
 		}
 		if (g_binding && ::GetTickCount() - g_pageAt > 500) {
 			g_binding = false;
@@ -796,11 +804,11 @@ namespace pt::Ui
 			});
 		}
 
-		if (now - last >= 250 && !queued.exchange(true)) {
+		if (now - last >= (sizes::Busy() ? 30u : 250u) && !queued.exchange(true)) {
 			last = now;
 			OnGame([]() {
 				queued = false;
-				sizes::Tick();
+				sizes::Tick(g_window && g_window->IsOpen.load());
 				Gallery::Get().Update();
 			});
 		}

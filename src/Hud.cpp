@@ -6,6 +6,8 @@
 #include "Frames.h"
 #include "Gallery.h"
 #include "Lang.h"
+#include "Pad.h"
+#include "Settings.h"
 #include "Sizes.h"
 #include "Tasks.h"
 #include "Text.h"
@@ -27,6 +29,8 @@ namespace pt::Hud
 		std::string        g_folder{ "\1" };  // "\1" = all
 		look::Shape        g_shape{ look::Shape::kAny };
 		float              g_scroll = 0.0f, g_scrollTo = 0.0f;
+		bool               g_auto = false;     // just opened: the pictures that fit, once they've been found
+		bool               g_options = false;  // the menu's own sizes are being set
 		bool               g_centre = false;   // bring the one that's hung into the middle
 		bool               g_typed = false;    // something had the keyboard the last time round
 		bool               g_find = false;     // the search gets the keyboard
@@ -35,7 +39,6 @@ namespace pt::Hud
 		// ---- this frame's
 		ImDrawList* g_pen = nullptr;
 		float       g_k = 1.0f;  // pixels to a unit of the layout, which is 1080 high
-		std::string g_tip;       // what the mouse is on has something to say
 		ImU32       g_main = 0, g_soft = 0, g_dim = 0, g_plate = 0, g_ink = 0;
 
 		void OnGame(std::function<void()> a_fn) { tasks::Post(std::move(a_fn)); }
@@ -80,6 +83,13 @@ namespace pt::Hud
 			g_dim = mix(0.40f, { 8.0f, 10.0f, 9.0f }, 255);
 			g_plate = mix(0.10f, { 2.0f, 4.0f, 3.0f }, 228);
 			g_ink = mix(0.06f, { 2.0f, 4.0f, 3.0f }, 255);
+		}
+
+		// as see-through as it's set to be
+		ImU32 Faded(ImU32 a_colour, int a_percent)
+		{
+			const auto alpha = static_cast<ImU32>(std::clamp(static_cast<int>(a_colour >> 24) * a_percent / 100, 0, 255));
+			return (a_colour & 0x00FFFFFF) | (alpha << 24);
 		}
 
 		ImU32 Black(int a_alpha) { return IM_COL32(2, 4, 3, a_alpha); }
@@ -153,33 +163,6 @@ namespace pt::Hud
 			Pen::AddPolyline(g_pen, points.data(), 3, a_colour, 0, t);
 		}
 
-		// what the mouse is on, explained: over everything else, by the mouse
-		void ShowTip(const ImVec2& a_at, const ImVec2& a_screen)
-		{
-			// (once the mouse has rested there a moment: it's in the way otherwise)
-			static std::string last;
-			static DWORD       since = 0;
-			const DWORD        now = ::GetTickCount();
-			if (g_tip != last) {
-				last = g_tip;
-				since = now;
-			}
-			if (g_tip.empty() || now - since < 600) {
-				return;
-			}
-			constexpr float kSize = 21.0f;
-			const float     px = kSize * g_k, pad = 14.0f * g_k, most = 440.0f * g_k;
-			ImVec2          size{}, mouse{};
-			ImFontManger::CalcTextSizeA(&size, FontFor(px), px, FLT_MAX, most, g_tip.c_str(), nullptr, nullptr);
-			GetMousePos(&mouse);
-			const float w = size.x + pad * 2, h = size.y + pad * 1.4f;
-			const float x = std::clamp(mouse.x - w * 0.5f, a_at.x + 8.0f * g_k, std::max(a_at.x + 8.0f * g_k, a_at.x + a_screen.x - w - 8.0f * g_k));
-			const float y = mouse.y - h - 18.0f * g_k < a_at.y ? mouse.y + 34.0f * g_k : mouse.y - h - 18.0f * g_k;
-			Box(x, y, x + w, y + h, g_ink);
-			Pen::AddRect(g_pen, { x, y }, { x + w, y + h }, g_main, 0.0f, 0, 2.0f * g_k);
-			Pen::AddText(g_pen, FontFor(px), px, { std::floor(x + pad), std::floor(y + pad * 0.7f) }, g_main, g_tip.c_str(), nullptr, most, nullptr);
-		}
-
 		// something to click: where it is, whether the mouse is on it
 		bool Hit(const char* a_id, float a_x0, float a_y0, float a_x1, float a_y1, bool* a_hot = nullptr)
 		{
@@ -202,6 +185,117 @@ namespace pt::Hud
 				return false;
 			}
 			return g_up.contains(a_key) && !g_typed && IsKeyPressed(a_key, a_repeat);
+		}
+
+		// ---- the controller
+		enum Button : std::size_t
+		{
+			kLeft, kRight, kUp, kDown, kA, kB, kX, kY, kLB, kRB, kLT, kRT, kStart, kR3, kButtons
+		};
+		std::array<bool, kButtons>          g_push{};   // this frame: pressed, or held long enough to count again
+		std::array<bool, kButtons>          g_ready{};  // let go of since the menu opened
+		std::array<std::uint64_t, kButtons> g_again{};  // held: when it counts next
+		float                               g_rx = 0.0f, g_ry = 0.0f;
+		bool                                g_padOn = false;  // it's what was used last
+		int                                 g_row = -1;       // the line of the panel it's on; -1: the pictures
+		int                                 g_line = 0;       // the one being drawn
+
+		void ReadPad(bool a_fresh)
+		{
+			const auto pad = pad::Read();
+			const auto key = [](ImGuiKey a_key) { return IsKeyDown(a_key); };  // (the framework's own reading of it, where it passes that on)
+			const auto has = [&](int a_mask) { return (pad.buttons & a_mask) != 0; };
+			const std::array<bool, kButtons> down{
+				has(0x0004) || pad.lx < -0.5f || key(ImGuiKey_GamepadDpadLeft) || key(ImGuiKey_GamepadLStickLeft),
+				has(0x0008) || pad.lx > 0.5f || key(ImGuiKey_GamepadDpadRight) || key(ImGuiKey_GamepadLStickRight),
+				has(0x0001) || pad.ly > 0.6f || key(ImGuiKey_GamepadDpadUp) || key(ImGuiKey_GamepadLStickUp),
+				has(0x0002) || pad.ly < -0.6f || key(ImGuiKey_GamepadDpadDown) || key(ImGuiKey_GamepadLStickDown),
+				has(0x1000) || key(ImGuiKey_GamepadFaceDown),
+				has(0x2000) || key(ImGuiKey_GamepadFaceRight),
+				has(0x4000) || key(ImGuiKey_GamepadFaceLeft),
+				has(0x8000) || key(ImGuiKey_GamepadFaceUp),
+				has(0x0100) || key(ImGuiKey_GamepadL1),
+				has(0x0200) || key(ImGuiKey_GamepadR1),
+				pad.lt > 0.4f || key(ImGuiKey_GamepadL2),
+				pad.rt > 0.4f || key(ImGuiKey_GamepadR2),
+				has(0x0010) || key(ImGuiKey_GamepadStart),
+				has(0x0080) || key(ImGuiKey_GamepadR3),
+			};
+			if (a_fresh) {
+				g_ready.fill(false);
+			}
+			const auto now = ::GetTickCount64();
+			g_push.fill(false);
+			bool any = false;
+			for (std::size_t i = 0; i < kButtons; ++i) {
+				if (!down[i]) {
+					g_ready[i] = true;
+					g_again[i] = 0;
+					continue;
+				}
+				if (!g_ready[i]) {
+					continue;  // (the one that opened it)
+				}
+				any = true;
+				if (!g_again[i]) {
+					g_push[i] = true;
+					g_again[i] = now + 380;
+				} else if (i <= kDown && now >= g_again[i]) {
+					g_push[i] = true;
+					g_again[i] = now + (g_row < 0 || i >= kUp ? 150 : 70);
+				}
+			}
+			g_rx = pad.rx;
+			g_ry = pad.ry;
+			any |= g_rx != 0.0f || g_ry != 0.0f;
+
+			static std::uint64_t used = 0;
+			const auto*          io = GetIO();
+			if (any) {
+				used = now;
+				g_padOn = true;
+			} else if (io && now - used > 500 && (std::abs(io->MouseDelta.x) + std::abs(io->MouseDelta.y) > 3.0f || IsMouseClicked(0) || io->MouseWheel != 0.0f ||
+													  IsKeyDown(ImGuiKey_LeftArrow) || IsKeyDown(ImGuiKey_RightArrow))) {
+				g_padOn = false;
+			}
+		}
+
+		// the mouse is on it, unless it's the controller that's being used
+		bool Over(float a_x0, float a_y0, float a_x1, float a_y1) { return !g_padOn && IsMouseHoveringRect({ a_x0, a_y0 }, { a_x1, a_y1 }, false); }
+
+		// an arrow in its place, filled in while the mouse is on it
+		void LitArrow(float a_x0, float a_y0, float a_x1, float a_y1, int a_right, int a_down, ImU32 a_colour)
+		{
+			const bool over = Over(a_x0, a_y0, a_x1, a_y1);
+			if (over) {
+				Box(a_x0, a_y0 + 5.0f * g_k, a_x1, a_y1 - 5.0f * g_k, g_main);
+			}
+			Arrow((a_x0 + a_x1) * 0.5f, (a_y0 + a_y1) * 0.5f, a_right, a_down, over ? g_ink : a_colour);
+		}
+
+		// the next line of the panel: is the controller on it?
+		bool Picked() { return g_line++ == g_row && g_padOn; }
+
+		// a sign on a button: < > for the arrows, and PlayStation's
+		bool Sign(const std::string& a_key, float a_x, float a_y, ImU32 a_colour)
+		{
+			const float s = 8.0f * g_k, t = 2.5f * g_k;
+			if (a_key == "<" || a_key == ">") {
+				Arrow(a_x, a_y, a_key == "<" ? -1 : 1, 0, a_colour);
+			} else if (a_key == "#cross") {
+				Pen::AddLine(g_pen, { a_x - s, a_y - s }, { a_x + s, a_y + s }, a_colour, t);
+				Pen::AddLine(g_pen, { a_x - s, a_y + s }, { a_x + s, a_y - s }, a_colour, t);
+			} else if (a_key == "#circle") {
+				Pen::AddRect(g_pen, { a_x - s, a_y - s }, { a_x + s, a_y + s }, a_colour, s, 0, t);
+			} else if (a_key == "#square") {
+				Pen::AddRect(g_pen, { a_x - s, a_y - s }, { a_x + s, a_y + s }, a_colour, 0.0f, 0, t);
+			} else if (a_key == "#triangle") {
+				const std::array<ImVec2, 3> points{ ImVec2{ a_x, a_y - s }, ImVec2{ a_x + s * 1.1f, a_y + s * 0.8f }, ImVec2{ a_x - s * 1.1f, a_y + s * 0.8f } };
+				Pen::AddPolyline(g_pen, points.data(), 3, a_colour, ImDrawFlags_Closed, t);
+			} else {
+				return false;
+			}
+			return true;
 		}
 
 		// what's typed into, in the menu's lettering, with nothing round it
@@ -283,6 +377,9 @@ namespace pt::Hud
 					out.folders.push_back(p.folder);
 				}
 			}
+			if (a_all.empty()) {
+				return out;  // (not found yet: what's been chosen stays)
+			}
 			if (g_folder != "\1" && std::ranges::find(out.folders, g_folder) == out.folders.end()) {
 				g_folder = "\1";
 			}
@@ -354,18 +451,27 @@ namespace pt::Hud
 			return clicked;
 		}
 
+		// the tab that's that many along from the chosen one, round and round; a_clicked if it's none
+		int Beside(const std::vector<Tab>& a_tabs, int a_clicked, int a_by)
+		{
+			const auto on = std::ranges::find(a_tabs, true, &Tab::on);
+			const int  n = static_cast<int>(a_tabs.size());
+			return a_by && on != a_tabs.end() && n > 1 ? (static_cast<int>(on - a_tabs.begin()) + a_by + n) % n : a_clicked;
+		}
+
+		float g_slide = -1.0f;  // the last line's bar is being pulled: how far along, 0 to 1
+
 		// one line of the panel: what it is, what it's set to, and the arrows either side. -1 or 1 where one's been clicked
-		int Row(const char* a_id, const char* a_label, const std::string& a_value, float a_x0, float a_x1, float& a_y, bool a_can, const char* a_tip, float a_bar = -1.0f)
+		int Row(const char* a_id, const char* a_label, const std::string& a_value, float a_x0, float a_x1, float& a_y, bool a_can, float a_bar = -1.0f, float a_words = 128.0f)
 		{
 			const float h = 54.0f * g_k, mid = a_y + h * 0.5f;
-			const bool  hot = IsMouseHoveringRect({ a_x0, a_y }, { a_x1, a_y + h }, false);
-			const bool  lit = hot && a_can;
+			const bool  lit = Picked();  // (the controller's; with the mouse, only the arrow it's on)
 			if (lit) {
 				Box(a_x0, a_y, a_x1, a_y + h, g_main);
 			}
-			const ImU32 colour = lit ? g_ink : a_can ? g_main : g_dim;
+			const ImU32 colour = lit ? (a_can ? g_ink : Black(120)) : a_can ? g_main : g_dim;
 			Write(Upper(T(a_label)), 24.0f, a_x0 + 18.0f * g_k, mid, colour);
-			const float left = a_x0 + 128.0f * g_k, right = a_x1 - 8.0f * g_k, arrow = 44.0f * g_k;
+			const float left = a_x0 + a_words * g_k, right = a_x1 - 8.0f * g_k, arrow = 44.0f * g_k;
 			int         by = 0;
 			PushID(a_id);
 			PushButtonRepeat(true);
@@ -377,22 +483,42 @@ namespace pt::Hud
 			}
 			PopButtonRepeat();
 			PopID();
+			if (lit && a_can && (g_push[kLeft] || g_push[kRight] || g_push[kA])) {
+				by = g_push[kLeft] ? -1 : 1;
+			}
 			if (a_can) {
-				Arrow(left + arrow * 0.5f, mid, -1, 0, colour);
-				Arrow(right - arrow * 0.5f, mid, 1, 0, colour);
+				LitArrow(left, a_y, left + arrow, a_y + h, -1, 0, colour);
+				LitArrow(right - arrow, a_y, right, a_y + h, 1, 0, colour);
 			}
 			const float x = (left + right) * 0.5f, room = right - left - arrow * 2;
 			Write(Fit(a_value, 24.0f, room), 24.0f, x, a_bar >= 0.0f ? mid - 6.0f * g_k : mid, colour, 0);
+			g_slide = -1.0f;
 			if (a_bar >= 0.0f) {
 				const float y = mid + 13.0f * g_k, x0 = x - room * 0.5f + 8.0f * g_k, x1 = x + room * 0.5f - 8.0f * g_k;
 				Box(x0, y, x1, y + 5.0f * g_k, lit ? Black(90) : g_dim);
 				Box(x0, y, x0 + (x1 - x0) * std::clamp(a_bar, 0.0f, 1.0f), y + 5.0f * g_k, colour);
-			}
-			if (hot && a_tip) {
-				g_tip = T(a_tip);
+				PushID(a_id);
+				Hit("##bar", x0, a_y, x1, a_y + h);
+				if (a_can && IsItemActive()) {
+					ImVec2 mouse{};
+					GetMousePos(&mouse);
+					g_slide = std::clamp((mouse.x - x0) / (x1 - x0), 0.0f, 1.0f);
+				}
+				if (a_can && (g_slide >= 0.0f || Over(x0, a_y, x1, a_y + h))) {
+					const float at = x0 + (x1 - x0) * std::clamp(a_bar, 0.0f, 1.0f);
+					Box(at - 5.0f * g_k, y - 5.0f * g_k, at + 5.0f * g_k, y + 10.0f * g_k, colour);
+				}
+				PopID();
 			}
 			a_y += h;
 			return by;
+		}
+
+		// what a line with a bar comes to: pulled along, or a step that way
+		int Stepped(int a_now, int a_by, int a_step, int a_least, int a_most)
+		{
+			const int to = g_slide >= 0.0f ? static_cast<int>(std::lround((a_least + g_slide * (a_most - a_least)) / a_step)) * a_step : a_now + a_by * a_step;
+			return std::clamp(to, a_least, a_most);
 		}
 
 		// the pictures, side by side: the one clicked, or null
@@ -406,8 +532,33 @@ namespace pt::Hud
 				at[i + 1] = at[i] + a_height * std::clamp(aspect, 0.55f, 2.0f) + gap;
 			}
 			const float all = at.back() - gap, most = std::max(0.0f, all - view);
-			a_over = IsMouseHoveringRect({ a_x0 - 60.0f * g_k, a_y - pad }, { a_x1 + 60.0f * g_k, a_y + a_height + pad }, false);
+			a_over = Over(a_x0 - 60.0f * g_k, a_y - pad, a_x1 + 60.0f * g_k, a_y + a_height + pad);
 			auto* io = GetIO();
+
+			// taken hold of and pulled along; let go of in mid-pull, it rolls on a bit
+			static bool  held = false, pulled = false;
+			static float from = 0.0f, was = 0.0f, speed = 0.0f;
+			ImVec2       mouse{};
+			GetMousePos(&mouse);
+			bool let = false;
+			if (IsMouseClicked(0) && Over(a_x0, a_y, a_x1, a_y + a_height)) {
+				held = true;
+				pulled = false;
+				from = was = mouse.x;
+				speed = 0.0f;
+			}
+			if (held) {
+				if (!IsMouseDown(0)) {
+					held = false;
+					let = pulled;
+					g_scrollTo -= pulled ? speed * 9.0f : 0.0f;
+				} else if (pulled || std::abs(mouse.x - from) > 6.0f * g_k) {
+					pulled = true;
+					g_scrollTo = g_scroll = g_scroll - (mouse.x - was);
+					speed = speed * 0.6f + (mouse.x - was) * 0.4f;
+				}
+				was = mouse.x;
+			}
 			if (a_over && io && std::abs(io->MouseWheel) > 0.01f && std::abs(io->MouseWheel) < 50.0f) {
 				g_scrollTo -= io->MouseWheel * 330.0f * g_k;
 			}
@@ -420,6 +571,7 @@ namespace pt::Hud
 			g_scroll += (g_scrollTo - g_scroll) * std::min(1.0f, step * 14.0f);
 			g_scroll = std::clamp(g_scroll, 0.0f, most);
 
+			pulled &= held;
 			const float           start = all <= view ? a_x0 + (view - all) * 0.5f : a_x0 - g_scroll;
 			const files::Picture* clicked = nullptr;
 			Pen::PushClipRect(g_pen, { a_x0 - pad, a_y - pad }, { a_x1 + pad, a_y + a_height + pad }, true);
@@ -431,9 +583,10 @@ namespace pt::Hud
 				const auto& picture = *a_shown[i];
 				bool        hot = false;
 				PushID(static_cast<int>(i));
-				if (Hit("##picture", std::max(x0, a_x0), a_y, std::min(x1, a_x1), y1, &hot)) {
+				if (Hit("##picture", std::max(x0, a_x0), a_y, std::min(x1, a_x1), y1, &hot) && !let) {
 					clicked = &picture;
 				}
+				hot &= !pulled && !g_padOn;
 				PopID();
 				a_hot = hot ? &picture : a_hot;
 				Box(x0, a_y, x1, y1, g_ink);
@@ -489,8 +642,9 @@ namespace pt::Hud
 		const auto  at = viewport->Pos, screen = viewport->Size;
 		const auto  target = a_scene.target;
 		bool        open = true, typing = false;
-		g_k = std::max(std::min(screen.y / 1080.0f, screen.x / 1600.0f), 0.5f);
-		const float k = g_k;
+		auto&       settings = Settings::Get();
+		const float base = std::max(std::min(screen.y / 1080.0f, screen.x / 1600.0f), 0.5f);
+		float       k = g_k = base * settings.topSize / 100.0f;
 
 		SetNextWindowPos(at, ImGuiCond_Always, { 0.0f, 0.0f });
 		SetNextWindowSize(screen, ImGuiCond_Always);
@@ -506,7 +660,7 @@ namespace pt::Hud
 		}
 		g_pen = GetWindowDrawList();
 		Colours();
-		g_tip.clear();
+		ReadPad(a_scene.fresh);
 
 		auto&      gallery = Gallery::Get();
 		const auto now = gallery.On(target);
@@ -514,7 +668,9 @@ namespace pt::Hud
 		const bool hung = now && !now->picture.empty();
 		if (a_scene.fresh) {
 			g_search[0] = '\0';
-			g_shape = a_scene.fits;
+			g_auto = true;
+			g_options = false;
+			g_row = -1;
 			g_up.clear();
 			g_typed = g_find = false;
 			g_centre = true;
@@ -522,6 +678,14 @@ namespace pt::Hud
 		}
 		static const std::vector<files::Picture> kNone;
 		const auto& pictures = all ? *all : kNone;
+		if (g_auto && !pictures.empty()) {
+			// the ones that fit this frame; in all of the folders, if the one that was open has none
+			g_auto = false;
+			g_shape = a_scene.fits;
+			if (std::ranges::none_of(pictures, [&](const files::Picture& a_p) { return a_p.folder == g_folder && a_p.shape == g_shape; })) {
+				g_folder = "\1";
+			}
+		}
 		const auto  choices = Choose(pictures, a_scene.fits);
 		const auto& shown = choices.shown;
 		const auto  it = hung ? std::ranges::find(shown, now->picture, [](const files::Picture* a_p) -> const std::wstring& { return a_p->path; }) : shown.end();
@@ -532,12 +696,28 @@ namespace pt::Hud
 
 		Outline(at, screen);
 
+		// ------------------------------------------------ the controller: up and down the panel, the pictures below it
+		const int lines = g_options ? 5 : 7;
+		if (g_push[kDown]) {
+			g_row = g_row + 1 >= lines ? (g_options ? 0 : -1) : g_row + 1;
+		}
+		if (g_push[kUp]) {
+			g_row = g_row < 0 || (g_options && g_row == 0) ? lines - 1 : g_row - 1;
+		}
+		const auto options = [&](bool a_open) {
+			if (g_options && !a_open) {
+				settings.Save();
+			}
+			g_options = a_open;
+			g_row = a_open ? 0 : -1;
+		};
+
 		// ------------------------------------------------ the title, and what's on it
 		const float x0 = at.x + 48.0f * k, x1 = at.x + screen.x - 48.0f * k, y0 = at.y + 40.0f * k, y1 = at.y + screen.y;
 		const auto  title = Upper(T("window.title"));
 		const auto  onIt = Fit(hung ? Narrow(std::filesystem::path(now->picture).filename().wstring())  : T("hud.nothing"), 21.0f, 420.0f * k);
 		const float plate = std::max(Width(title, 42.0f), Width(onIt, 21.0f)) + 40.0f * k;
-		Box(x0, y0, x0 + plate, y0 + 92.0f * k, g_plate);
+		Box(x0, y0, x0 + plate, y0 + 92.0f * k, Faded(g_plate, settings.topBack));
 		Box(x0, y0, x0 + plate, y0 + 3.0f * k, g_main);
 		Write(title, 42.0f, x0 + 20.0f * k, y0 + 34.0f * k, g_main);
 		Write(onIt, 21.0f, x0 + 20.0f * k, y0 + 70.0f * k, g_soft);
@@ -546,71 +726,70 @@ namespace pt::Hud
 		{
 			const float left = x1 - 448.0f * k, h = 54.0f * k;
 			float       y = y0 + 8.0f * k;
-			Box(left, y0, x1, y0 + h * 7 + 16.0f * k, g_plate);
+			Box(left, y0, x1, y0 + h * 7 + 16.0f * k, Faded(g_plate, settings.topBack));
+			g_line = g_options ? 1000 : 0;  // (the controller's in the other panel)
 			Box(left, y0, x1, y0 + 3.0f * k, g_main);
 			Box(left, y0 + h * 7 + 13.0f * k, x1, y0 + h * 7 + 16.0f * k, g_main);
 
 			// its name
 			const auto call = [target]() { OnGame([target, name = std::string(g_name)]() { Gallery::Get().SetName(target, name); }); };
-			const bool over = IsMouseHoveringRect({ left, y }, { x1, y + h }, false);
-			if (over) {
+			const bool mine = Picked();
+			if (mine) {
 				Box(left, y, x1, y + h, g_main);
 			}
-			const ImU32 ink = over ? g_ink : g_main;
+			const ImU32 ink = mine ? g_ink : g_main;
 			Write(Upper(T("picture.name")), 24.0f, left + 18.0f * k, y + h * 0.5f, ink);
 			const float button = hung ? 52.0f * k : 8.0f * k;
-			Field("##name", T("picture.name.hint"), g_name, sizeof(g_name), left + 140.0f * k, y + h * 0.5f, x1 - button - left - 148.0f * k, ink, over ? Black(150) : g_dim);
+			Field("##name", T("picture.name.hint"), g_name, sizeof(g_name), left + 140.0f * k, y + h * 0.5f, x1 - button - left - 148.0f * k, ink, mine ? Black(150) : g_dim);
 			typing |= IsItemActive();
 			if (IsItemDeactivatedAfterEdit()) {
 				call();
 			}
-			if (IsItemHovered()) {
-				g_tip = T("picture.name.tip");
-			}
 			if (hung) {
 				bool hot = false;
-				if (Hit("##same", x1 - button, y, x1, y + h, &hot)) {
+				if (Hit("##same", x1 - button, y, x1, y + h, &hot) || (mine && g_push[kA])) {
 					SetName(Narrow(std::filesystem::path(now->picture).stem().wstring()));
 					call();
 				}
+				hot &= !g_padOn;
+				if (hot) {
+					Box(x1 - button, y + 5.0f * k, x1, y + h - 5.0f * k, g_main);
+				}
+				const ImU32 sign = hot ? g_ink : ink;
 				// (a little picture)
 				const float cx = x1 - button * 0.5f, cy = y + h * 0.5f, w = 12.0f * k, t = 9.0f * k;
-				Pen::AddRect(g_pen, { cx - w, cy - t }, { cx + w, cy + t }, ink, 0.0f, 0, 2.5f * k);
-				Pen::AddTriangleFilled(g_pen, { cx - w * 0.7f, cy + t * 0.6f }, { cx, cy - t * 0.4f }, { cx + w * 0.7f, cy + t * 0.6f }, ink);
-				if (hot) {
-					g_tip = T("picture.name.same");
-				}
+				Pen::AddRect(g_pen, { cx - w, cy - t }, { cx + w, cy + t }, sign, 0.0f, 0, 2.5f * k);
+				Pen::AddTriangleFilled(g_pen, { cx - w * 0.7f, cy + t * 0.6f }, { cx, cy - t * 0.4f }, { cx + w * 0.7f, cy + t * 0.6f }, sign);
 			}
 			y += h;
 
 			const int count = static_cast<int>(frames::kCount), finish = now ? now->frame : 0;
-			if (const int by = Row("frame", "picture.frame", Upper(T(frames::kFinishes[static_cast<std::size_t>(finish)].label)), left, x1, y, a_scene.framed,
-					a_scene.framed ? nullptr : "picture.frame.none")) {
+			if (const int by = Row("frame", "picture.frame", Upper(T(frames::kFinishes[static_cast<std::size_t>(finish)].label)), left, x1, y, a_scene.framed)) {
 				OnGame([target, next = (finish + by + count) % count]() { Gallery::Get().SetFrame(target, next); });
 			}
 			const bool white = now && now->cloth != Cloth::kBuilt ? now->cloth == Cloth::kWhite : a_scene.clean;
-			if (Row("canvas", "picture.canvas", Upper(T(white ? "picture.canvas.clean" : "picture.canvas.dirty")), left, x1, y, true, "picture.canvas.tip")) {
+			if (Row("canvas", "picture.canvas", Upper(T(white ? "picture.canvas.clean" : "picture.canvas.dirty")), left, x1, y, true)) {
 				OnGame([target, white]() { Gallery::Get().SetCanvas(target, !white); });
 			}
 			static constexpr std::array<const char*, 3> kFits{ "picture.fit.fill", "picture.fit.whole", "picture.fit.stretch" };
-			static constexpr std::array<const char*, 3> kTips{ "picture.fit.fill.tip", "picture.fit.whole.tip", "picture.fit.stretch.tip" };
 			const auto fit = static_cast<std::size_t>(hung ? now->fit : bake::Fit::kFill);
-			if (const int by = Row("fit", "picture.fit", Upper(T(kFits[fit])), left, x1, y, hung, kTips[fit])) {
+			if (const int by = Row("fit", "picture.fit", Upper(T(kFits[fit])), left, x1, y, hung)) {
 				OnGame([target, next = static_cast<bake::Fit>((static_cast<int>(fit) + by + 3) % 3)]() { Gallery::Get().Change(target, next, 0); });
 			}
 			const int zoom = hung ? now->nudge.zoom : 100;
-			if (const int by = Row("zoom", "picture.zoom", std::format("{}%", zoom), left, x1, y, hung, "picture.zoom.tip", static_cast<float>(zoom - 100) / (bake::kMostZoom - 100))) {
-				OnGame([target, next = zoom + by * 10]() { Gallery::Get().Zoom(target, next); });
+			int by = Row("zoom", "picture.zoom", std::format("{}%", zoom), left, x1, y, hung, static_cast<float>(zoom - 100) / (bake::kMostZoom - 100));
+			if (const int next = Stepped(zoom, by, 10, 100, bake::kMostZoom); hung && next != zoom && (by || g_slide >= 0.0f)) {
+				OnGame([target, next]() { Gallery::Get().Zoom(target, next); });
 			}
 			const int size = a_scene.size;
-			if (const int by = Row("size", "picture.size", size ? std::format("{}%", size) : "-", left, x1, y, size > 0, "picture.size.tip",
-					size ? static_cast<float>(size - forms::kSmallest) / (forms::kBiggest - forms::kSmallest) : 0.0f)) {
-				const int next = std::clamp(size + by * forms::kSizeStep, forms::kSmallest, forms::kBiggest);
+			by = Row("size", "picture.size", size ? std::format("{}%", size) : "-", left, x1, y, size > 0,
+				size ? static_cast<float>(size - forms::kSmallest) / (forms::kBiggest - forms::kSmallest) : 0.0f);
+			if (const int next = Stepped(size, by, forms::kSizeStep, forms::kSmallest, forms::kBiggest); size > 0 && next != size && (by || g_slide >= 0.0f)) {
 				a_scene.size = next;
 				OnGame([target, next]() { sizes::Change(RE::TESForm::GetFormByID<RE::TESObjectREFR>(target), next); });
 			}
 
-			// moving it about: the arrows here or on the keyboard. Is there anything to move, this way and that? (not known: there may be)
+			// moving it about: the arrows here, or the controller's right stick. Is there anything to move, this way and that? (not known: there may be)
 			float across = 2.0f, down = 2.0f;
 			if (hung && a_scene.aspect > 0.0f) {
 				const auto mine = std::ranges::find(pictures, now->picture, &files::Picture::path);
@@ -621,48 +800,100 @@ namespace pt::Hud
 			struct Way
 			{
 				const char* id;
-				ImGuiKey    key;
 				int         right, down;
 			};
 			static constexpr std::array<Way, 4> kWays{ {
-				{ "##left", ImGuiKey_LeftArrow, -1, 0 },
-				{ "##right", ImGuiKey_RightArrow, 1, 0 },
-				{ "##up", ImGuiKey_UpArrow, 0, -1 },
-				{ "##down", ImGuiKey_DownArrow, 0, 1 },
+				{ "##left", -1, 0 },
+				{ "##right", 1, 0 },
+				{ "##up", 0, -1 },
+				{ "##down", 0, 1 },
 			} };
-			const bool hot = hung && IsMouseHoveringRect({ left, y }, { x1, y + h }, false);
-			if (hot) {
+			const bool mover = Picked();
+			if (mover) {
 				Box(left, y, x1, y + h, g_main);
 			}
-			const ImU32 colour = hot ? g_ink : hung ? g_main : g_dim;
+			const ImU32 colour = mover ? g_ink : hung ? g_main : g_dim;
 			Write(Upper(T("hud.move")), 24.0f, left + 18.0f * k, y + h * 0.5f, colour);
 			float x = left + 128.0f * k;
 			PushButtonRepeat(true);
 			for (const auto& way : kWays) {
 				const bool can = hung && std::abs((way.right ? across : down) - 1.0f) > 0.004f;
-				bool       on = false;
-				const bool clicked = Hit(way.id, x, y, x + 44.0f * k, y + h, &on);
-				Arrow(x + 22.0f * k, y + h * 0.5f, way.right, way.down, can ? colour : hot ? Black(90) : g_dim);
-				if (on && hung) {
-					g_tip = T(can ? "picture.position.tip" : "picture.position.fits");
+				const bool clicked = Hit(way.id, x, y, x + 44.0f * k, y + h);
+				if (can) {
+					LitArrow(x, y, x + 44.0f * k, y + h, way.right, way.down, colour);
+				} else {
+					Arrow(x + 22.0f * k, y + h * 0.5f, way.right, way.down, mover ? Black(90) : g_dim);
 				}
-				if ((Pressed(way.key, true) || clicked) && can) {
+				const bool pushed = mover && way.right && g_push[way.right < 0 ? kLeft : kRight];
+				if ((clicked || pushed) && can) {
 					constexpr int kStep = 5;
 					OnGame([target, r = way.right * kStep, d = way.down * kStep]() { Gallery::Get().Push(target, r, d); });
 				}
 				x += 44.0f * k;
 			}
 			PopButtonRepeat();
-			if (Hit("##centre", x, y, x1, y + h) && hung) {
+			static std::uint64_t pushed = 0;
+			if (const auto time = ::GetTickCount64(); hung && (g_rx != 0.0f || g_ry != 0.0f) && time - pushed >= 40) {
+				pushed = time;
+				const int r = std::abs(across - 1.0f) > 0.004f ? static_cast<int>(std::lround(g_rx * 6.0f)) : 0;
+				const int d = std::abs(down - 1.0f) > 0.004f ? static_cast<int>(std::lround(-g_ry * 6.0f)) : 0;
+				if (r || d) {
+					OnGame([target, r, d]() { Gallery::Get().Push(target, r, d); });
+				}
+			}
+			if ((Hit("##centre", x, y, x1, y + h) || g_push[kR3] || (mover && g_push[kA])) && hung) {
 				OnGame([target]() { Gallery::Get().Centre(target); });
 			}
-			Write(Fit(Upper(T("picture.centre")), 24.0f, x1 - x - 12.0f * k), 24.0f, (x + x1) * 0.5f, y + h * 0.5f, colour, 0);
+			const bool reset = hung && Over(x, y, x1, y + h);
+			if (reset) {
+				Box(x + 8.0f * k, y + 5.0f * k, x1 - 8.0f * k, y + h - 5.0f * k, g_main);
+			}
+			Write(Fit(Upper(T("picture.centre")), 24.0f, x1 - x - 12.0f * k), 24.0f, (x + x1) * 0.5f, y + h * 0.5f, reset ? g_ink : colour, 0);
+		}
+
+		// ------------------------------------------------ the menu's own sizes: the two halves of it, each for itself
+		if (g_options) {
+			k = g_k = base;
+			const float h = 54.0f * k, head = 46.0f * k, w = 500.0f * k;
+			const float left = std::clamp(x0 + plate + 30.0f * k, at.x, std::max(at.x, at.x + screen.x * 0.5f - w * 0.5f)), right = left + w;
+			float       y = y0;
+			Box(left, y, right, y + head * 2 + h * 5 + 14.0f * k, g_ink);
+			Pen::AddRect(g_pen, { left, y }, { right, y + head * 2 + h * 5 + 14.0f * k }, g_main, 0.0f, 0, 3.0f * k);
+			g_line = 0;
+			const auto half = [&](const char* a_title, const char* a_id, int& a_size, int& a_back) {
+				Write(Upper(T(a_title)), 21.0f, left + 18.0f * k, y + head * 0.58f, g_soft);
+				y += head;
+				PushID(a_id);
+				int by = Row("size", "hud.size", std::format("{}%", a_size), left, right, y, true, static_cast<float>(a_size - kLeastMenu) / (kMostMenu - kLeastMenu), 190.0f);
+				if (by || g_slide >= 0.0f) {
+					a_size = Stepped(a_size, by, 5, kLeastMenu, kMostMenu);
+				}
+				by = Row("back", "hud.back", std::format("{}%", a_back), left, right, y, true, static_cast<float>(a_back) / 100.0f, 190.0f);
+				if (by || g_slide >= 0.0f) {
+					a_back = Stepped(a_back, by, 10, 0, 100);
+				}
+				PopID();
+			};
+			half("hud.top", "top", settings.topSize, settings.topBack);
+			half("hud.bottom", "bottom", settings.bottomSize, settings.bottomBack);
+			const bool mine = Picked();
+			bool       on = false;
+			const bool done = Hit("##done", left, y, right, y + h, &on) || (mine && g_push[kA]);
+			if (on || mine) {
+				Box(left, y, right, y + h, g_main);
+			}
+			Write(Upper(T("hud.done")), 24.0f, (left + right) * 0.5f, y + h * 0.5f, on || mine ? g_ink : g_main, 0);
+			if (done) {
+				options(false);
+			}
 		}
 
 		// ------------------------------------------------ the pictures, along the bottom
+		k = g_k = base * settings.bottomSize / 100.0f;
+		const int back = settings.bottomBack;
 		const float shade = y1 - 480.0f * k, solid = y1 - 366.0f * k;
-		Pen::AddRectFilledMultiColor(g_pen, { at.x, shade }, { at.x + screen.x, solid }, Black(0), Black(0), Black(216), Black(216));
-		Pen::AddRectFilledMultiColor(g_pen, { at.x, solid }, { at.x + screen.x, y1 }, Black(216), Black(216), Black(246), Black(246));
+		Pen::AddRectFilledMultiColor(g_pen, { at.x, shade }, { at.x + screen.x, solid }, Black(0), Black(0), Faded(Black(216), back), Faded(Black(216), back));
+		Pen::AddRectFilledMultiColor(g_pen, { at.x, solid }, { at.x + screen.x, y1 }, Faded(Black(216), back), Faded(Black(216), back), Faded(Black(246), back), Faded(Black(246), back));
 		const float folderY = y1 - 344.0f * k, stripY = y1 - 300.0f * k, stripH = 140.0f * k, shapeY = y1 - 120.0f * k, keysY = y1 - 48.0f * k;
 		{
 			std::vector<Tab> tabs{ { Upper(T("window.all")), g_folder == "\1" } };
@@ -672,7 +903,9 @@ namespace pt::Hud
 					tabs.push_back({ Upper(f.empty() ? std::string(T("window.top")) : f), g_folder == f });
 				}
 			}
-			if (const int i = Tabs("folders", tabs, x0, x1, folderY, 24.0f, 44.0f); i >= 0) {
+			int i = Tabs("folders", tabs, x0, x1, folderY, 24.0f, 44.0f);
+			i = g_options ? i : Beside(tabs, i, g_push[kRB] - g_push[kLB]);
+			if (i >= 0) {
 				g_folder = i == 0 ? std::string("\1") : choices.folders[static_cast<std::size_t>(i - 1)];
 				g_shape = a_scene.fits;  // what fits in there (none: all of it, see Choose)
 				g_centre = true;
@@ -690,9 +923,6 @@ namespace pt::Hud
 			}
 		} else if (const auto* picked = Strip(shown, current, x0 + 40.0f * k, x1 - 40.0f * k, stripY, stripH, over, hot)) {
 			hang(*picked);
-		}
-		if (hot) {
-			g_tip = Narrow(hot->path).c_str();
 		}
 		{
 			using look::Shape;
@@ -715,8 +945,10 @@ namespace pt::Hud
 					shapes.push_back(shape);
 				}
 			}
-			const float side = 400.0f * k;
-			if (const int i = Tabs("shapes", tabs, x0 + side, x1 - side, shapeY, 22.0f, 40.0f); i >= 0) {
+			const float side = std::min(400.0f * k, (x1 - x0) * 0.24f);
+			int         i = Tabs("shapes", tabs, x0 + side, x1 - side, shapeY, 22.0f, 40.0f);
+			i = g_options ? i : Beside(tabs, i, g_push[kRT] - g_push[kLT]);
+			if (i >= 0) {
 				g_shape = shapes[static_cast<std::size_t>(i)];
 				g_centre = true;
 				g_scrollTo = 0.0f;
@@ -750,21 +982,29 @@ namespace pt::Hud
 				g_centre = true;
 			}
 		};
-		if (Pressed(ImGuiKey_Q, true)) {
+		const bool browsing = g_row < 0 && !g_options;
+		if (Pressed(ImGuiKey_LeftArrow, true) || (browsing && g_push[kLeft])) {
 			flip(-1);
 		}
-		if (Pressed(ImGuiKey_E, true)) {
+		if (Pressed(ImGuiKey_RightArrow, true) || (browsing && g_push[kRight])) {
 			flip(1);
 		}
-		if (Pressed(ImGuiKey_T, false) && hung) {
+		if ((Pressed(ImGuiKey_T, false) || g_push[kX]) && hung) {
 			turn();
 		}
-		if (Pressed(ImGuiKey_R, false) && hung) {
+		if ((Pressed(ImGuiKey_R, false) || g_push[kY]) && hung) {
 			down();
 		}
 		g_find |= Pressed(ImGuiKey_F, false);
-		if (Pressed(ImGuiKey_Escape, false)) {
-			open = false;
+		if (Pressed(ImGuiKey_O, false) || g_push[kStart]) {
+			options(!g_options);
+		}
+		if (Pressed(ImGuiKey_Escape, false) || g_push[kB]) {
+			if (g_options) {
+				options(false);
+			} else {
+				open = false;
+			}
 		}
 		{
 			struct Key
@@ -772,21 +1012,40 @@ namespace pt::Hud
 				std::string key, what;
 				int         does;  // 0: nothing to click
 			};
-			const std::array<Key, 9> keys{ {
-				{ "Q", "", 1 },
-				{ "E", Upper(T("hud.flip")), 2 },
-				{ "R", Upper(T("hud.down")), 3 },
-				{ "T", Upper(T("picture.turn")), 4 },
-				{ "F", Upper(T("hud.find")), 5 },
-				{ Upper(T("hud.arrows")), Upper(T("hud.move")), 0 },
-				{ Upper(T("hud.wheel")), Upper(T("picture.zoom")), 0 },
-				{ Upper(T("hud.shiftwheel")), Upper(T("picture.size")), 0 },
-				{ Upper(T("hud.esc")), Upper(T("hud.exit")), 6 },
-			} };
+			const bool             ps = g_padOn && pad::PlayStation();
+			const std::vector<Key> keys = g_padOn ?
+				std::vector<Key>{
+					{ "<", "", 1 },
+					{ ">", Upper(T("hud.flip")), 2 },
+					{ ps ? "L1" : "LB", "", 0 },
+					{ ps ? "R1" : "RB", Upper(T("hud.folder")), 0 },
+					{ ps ? "L2" : "LT", "", 0 },
+					{ ps ? "R2" : "RT", Upper(T("hud.shape")), 0 },
+					{ ps ? "#square" : "X", Upper(T("picture.turn")), 4 },
+					{ ps ? "#triangle" : "Y", Upper(T("hud.down")), 3 },
+					{ ps ? "R" : "RS", Upper(T("hud.move")), 0 },
+					{ ps ? "OPTIONS" : "MENU", Upper(T("hud.menu")), 7 },
+					{ ps ? "#circle" : "B", Upper(T("hud.exit")), 6 },
+				} :
+				std::vector<Key>{
+					{ "<", "", 1 },
+					{ ">", Upper(T("hud.flip")), 2 },
+					{ "R", Upper(T("hud.down")), 3 },
+					{ "T", Upper(T("picture.turn")), 4 },
+					{ "F", Upper(T("hud.find")), 5 },
+					{ Upper(T("hud.wheel")), Upper(T("picture.zoom")), 0 },
+					{ Upper(T("hud.shiftwheel")), Upper(T("picture.size")), 0 },
+					{ "O", Upper(T("hud.menu")), 7 },
+					{ Upper(T("hud.esc")), Upper(T("hud.exit")), 6 },
+				};
 			const float gap = 30.0f * k, between = 10.0f * k, pad = 9.0f * k;
 			float       size = 22.0f, w = 0.0f;
+			const auto  cap = [&](const Key& a_key) {
+				const bool sign = a_key.key == "<" || a_key.key == ">" || a_key.key.starts_with('#');
+				return sign ? 32.0f * k : std::max(Width(a_key.key, size) + pad * 2, 32.0f * k);
+			};
 			const auto  measure = [&](const Key& a_key) {
-				return std::max(Width(a_key.key, size) + pad * 2, 30.0f * k) + (a_key.what.empty() ? between : between + Width(a_key.what, size) + gap);
+				return cap(a_key) + (a_key.what.empty() ? between : between + Width(a_key.what, size) + gap);
 			};
 			for (int pass = 0; pass < 2; ++pass) {
 				w = -gap;
@@ -799,7 +1058,7 @@ namespace pt::Hud
 			}
 			float x = (x0 + x1 - w) * 0.5f;
 			for (const auto& key : keys) {
-				const float step = measure(key), cap = std::max(Width(key.key, size) + pad * 2, 30.0f * k);
+				const float step = measure(key), wide = cap(key);
 				bool        on = false;
 				PushID(key.does);
 				if (key.does && Hit("##key", x, keysY - 20.0f * k, x + step - (key.what.empty() ? 0.0f : gap * 0.5f), keysY + 20.0f * k, &on)) {
@@ -809,24 +1068,27 @@ namespace pt::Hud
 					case 3: if (hung) { down(); } break;
 					case 4: if (hung) { turn(); } break;
 					case 5: g_find = true; break;
+					case 7: options(!g_options); break;
 					default: open = false; break;
 					}
 				}
 				PopID();
 				if (on) {
-					Box(x, keysY - 16.0f * k, x + cap, keysY + 16.0f * k, g_main);
+					Box(x, keysY - 16.0f * k, x + wide, keysY + 16.0f * k, g_main);
 				} else {
-					Pen::AddRect(g_pen, { x, keysY - 16.0f * k }, { x + cap, keysY + 16.0f * k }, g_main, 3.0f * k, 0, 2.0f * k);
+					Pen::AddRect(g_pen, { x, keysY - 16.0f * k }, { x + wide, keysY + 16.0f * k }, g_main, 3.0f * k, 0, 2.0f * k);
 				}
-				Write(key.key, size, x + cap * 0.5f, keysY, on ? g_ink : g_main, 0);
-				Write(key.what, size, x + cap + between, keysY, g_main);
+				if (!Sign(key.key, x + wide * 0.5f, keysY, on ? g_ink : g_main)) {
+					Write(key.key, size, x + wide * 0.5f, keysY, on ? g_ink : g_main, 0);
+				}
+				Write(key.what, size, x + wide + between, keysY, g_main);
 				x += step;
 			}
 		}
 
 		// ------------------------------------------------ the wheel, anywhere else: zoom, or with Shift the whole thing's size
 		const auto* io = GetIO();
-		const bool  bottom = IsMouseHoveringRect({ at.x, solid }, { at.x + screen.x, y1 }, false);
+		const bool  bottom = g_options || IsMouseHoveringRect({ at.x, solid }, { at.x + screen.x, y1 }, false);
 		if (io && !over && !bottom && std::abs(io->MouseWheel) > 0.01f && std::abs(io->MouseWheel) < 50.0f) {
 			const int by = io->MouseWheel > 0.0f ? 1 : -1;
 			if ((::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) {
@@ -840,10 +1102,12 @@ namespace pt::Hud
 			}
 		}
 
+		if (!open && g_options) {
+			options(false);
+		}
 		if (!open && std::string_view(g_name) != (now ? std::string_view(now->name) : std::string_view())) {
 			OnGame([target, name = std::string(g_name)]() { Gallery::Get().SetName(target, name); });  // (closed with the name still being typed)
 		}
-		ShowTip(at, screen);
 		g_typed = typing;
 		SetCursorScreenPos(at);
 		Dummy({ 1.0f, 1.0f });

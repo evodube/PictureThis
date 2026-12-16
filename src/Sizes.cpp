@@ -19,15 +19,98 @@ namespace pt::sizes
 		};
 		std::vector<Pending> g_pending;
 
+		// switched off, so that the game loads it again with its collision at the new size; on again once its model's gone
+		struct Away
+		{
+			RE::ObjectRefHandle ref;
+			std::uint64_t       since;
+		};
+		std::vector<Away> g_away;
+		std::atomic<bool> g_busy{ false };
+
+		// (the lit posters have wires on them: left alone)
+		bool Wired(RE::TESObjectREFR* a_ref)
+		{
+			auto* base = a_ref->GetObjectReference();
+			const auto id = base ? base->GetLocalFormID() : 0;
+			return id == forms::kLitPosters[0] || id == forms::kLitPosters[1];
+		}
+
+		// Where every piece of it is in the world, once it's a_by times the size. (A thing that's standing still doesn't pass
+		// its size on to its pieces: the game skips that for what never moves. So they're put there one by one.)
+		struct Place
+		{
+			RE::NiAVObject* piece;
+			RE::NiTransform world;
+			RE::NiBound     bound;
+		};
+
+		void Pieces(RE::NiAVObject* a_piece, const RE::NiPoint3& a_about, float a_by, std::vector<Place>& a_out, int a_depth = 0)
+		{
+			if (!a_piece || a_depth > 16) {
+				return;
+			}
+			Place p{ a_piece, a_piece->world, a_piece->worldBound };
+			p.world.translate = a_about + (p.world.translate - a_about) * a_by;
+			p.world.scale *= a_by;
+			p.bound.center = a_about + (p.bound.center - a_about) * a_by;
+			p.bound.fRadius *= a_by;
+			a_out.push_back(p);
+			if (auto* node = a_piece->IsNode()) {
+				for (auto& child : node->children) {
+					Pieces(child.get(), a_about, a_by, a_out, a_depth + 1);
+				}
+			}
+		}
+
+		void Put(const std::vector<Place>& a_places)
+		{
+			for (const auto& p : a_places) {
+				p.piece->world = p.world;
+				p.piece->worldBound = p.bound;
+			}
+			if (!a_places.empty()) {
+				canvas::Redrawn(a_places.front().piece);
+			}
+		}
+
 		void Show(RE::TESObjectREFR* a_ref, int a_percent)
 		{
 			const float by = static_cast<float>(a_percent) / static_cast<float>(std::max(forms::SizeOf(a_ref), 1));
 			a_ref->refScale = static_cast<std::uint16_t>(a_percent);
 			if (auto* root = a_ref->Get3D()) {
+				std::vector<Place> places;
+				Pieces(root, root->world.translate, by, places);
 				root->local.scale *= by;
 				RE::NiUpdateData data;
 				root->Update(data);
+				Put(places);
 			}
+		}
+
+		// the same, by the game itself: for its collision and the save
+		void Settle(RE::TESObjectREFR* a_ref, int a_from)
+		{
+			const int                     size = forms::SizeOf(a_ref);
+			RE::NiPointer<RE::NiAVObject> root(a_ref->Get3D());
+			std::vector<Place>            places;
+			if (root) {
+				Pieces(root.get(), root->world.translate, 1.0f, places);
+				root->local.scale *= static_cast<float>(a_from) / static_cast<float>(size);
+			}
+			a_ref->refScale = static_cast<std::uint16_t>(a_from);  // (or it would think there's nothing to do)
+			a_ref->SetScale(static_cast<float>(size) / 100.0f);
+			const bool same = root && a_ref->Get3D() == root.get();
+			if (same) {
+				root->local.scale = places.front().world.scale / (root->parent ? root->parent->world.scale : 1.0f);
+				Put(places);
+				if (!Wired(a_ref) && !a_ref->IsDisabled()) {
+					a_ref->Disable();
+					g_away.push_back({ a_ref->GetHandle(), ::GetTickCount64() });
+					g_busy = true;
+				}
+			}
+			log::info("{:08X}: {}% now (was {}%){}", a_ref->GetFormID(), forms::SizeOf(a_ref), a_from, same ? (g_busy ? ", loaded again for its collision" : "") : ", its model's being loaded again");
 		}
 	}
 
@@ -66,26 +149,56 @@ namespace pt::sizes
 		return now;
 	}
 
-	void Tick()
+	bool Busy() noexcept { return g_busy; }
+
+	void Finish()
+	{
+		for (const auto& a : g_away) {
+			if (const auto ref = a.ref.get(); ref && !ref->IsDeleted()) {
+				ref->Enable(false);
+			}
+		}
+		g_away.clear();
+		g_busy = false;
+	}
+
+	void Tick(bool a_choosing)
 	{
 		const auto time = ::GetTickCount64();
+		std::erase_if(g_away, [&](const Away& a_a) {
+			const auto ref = a_a.ref.get();
+			if (!ref || ref->IsDeleted()) {
+				return true;
+			}
+			if (ref->Get3D() && time - a_a.since < 1000) {
+				return false;
+			}
+			ref->Enable(false);
+			return true;
+		});
+		g_busy = !g_away.empty();
+		if (a_choosing) {
+			return;
+		}
 		std::erase_if(g_pending, [&](const Pending& a_p) {
 			const auto ref = a_p.ref.get();
 			if (!ref || ref->IsDeleted()) {
 				return true;
 			}
-			if (time - a_p.when < 400 || (menus::Workshop() && forms::IsHeld(ref.get()))) {
+			if (time - a_p.when < 700 || (menus::Workshop() && forms::IsHeld(ref.get()))) {
 				return false;
 			}
-			const int size = forms::SizeOf(ref.get());
-			if (size != a_p.from) {
-				Show(ref.get(), a_p.from);  // (or the game would think there's nothing to do)
-				ref->SetScale(static_cast<float>(size) / 100.0f);
-				log::info("{:08X}: {}% now (was {}%)", ref->GetFormID(), forms::SizeOf(ref.get()), a_p.from);
+			if (forms::SizeOf(ref.get()) != a_p.from) {
+				Settle(ref.get(), a_p.from);
 			}
 			return true;
 		});
 	}
 
-	void Forget() { g_pending.clear(); }
+	void Forget()
+	{
+		g_pending.clear();
+		g_away.clear();
+		g_busy = false;
+	}
 }
