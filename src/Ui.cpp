@@ -105,7 +105,7 @@ namespace pt::Ui
 			auto*      draw = GetWindowDrawList();
 			const auto box = ImVec2{ at.x + size.x, at.y + size.y };
 			ImDrawListManager::AddRectFilled(draw, at, box, hot ? IM_COL32(70, 78, 70, 255) : IM_COL32(32, 35, 33, 255), 4.0f, 0);
-			const auto thumb = Gallery::Get().Thumbnail(a_picture.path);
+			const auto thumb = Gallery::Get().Thumbnail(a_picture.path, static_cast<int>(std::ceil(g_tile - 10.0f)));
 			if (thumb.view && thumb.w > 0 && thumb.h > 0) {
 				const float  scale = (g_tile - 10.0f) / static_cast<float>(std::max(thumb.w, thumb.h));
 				const ImVec2 half{ thumb.w * scale * 0.5f, thumb.h * scale * 0.5f };

@@ -71,7 +71,8 @@ namespace pt
 			int   w{ 0 }, h{ 0 };
 			bool  failed{ false };
 		};
-		[[nodiscard]] Thumb Thumbnail(const std::wstring& a_picture);
+		// a_most: the pixels along its long side on screen. Made at just that, and made again if it's shown at another size
+		[[nodiscard]] Thumb Thumbnail(const std::wstring& a_picture, int a_most);
 
 		// ---- the render thread, each frame
 		void OnPresent(ID3D11Device* a_device);
@@ -130,6 +131,7 @@ namespace pt
 			ComPtr<ID3D11ShaderResourceView> view;
 			bake::Image                      pixels;
 			int                              w{ 0 }, h{ 0 };
+			int                              most{ 0 };  // the size it was last asked for at
 			bool                             asked{ false }, failed{ false };
 			std::uint64_t                    used{ 0 };
 		};

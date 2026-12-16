@@ -12,7 +12,6 @@ namespace pt
 	namespace
 	{
 		constexpr std::uint32_t kRecord = 'HUNG';
-		constexpr int           kThumb = 192;
 		constexpr std::size_t   kMostThumbs = 400;
 
 		void Tell(std::string a_text)
@@ -811,13 +810,15 @@ namespace pt
 		_wake.notify_one();
 	}
 
-	Gallery::Thumb Gallery::Thumbnail(const std::wstring& a_picture)
+	Gallery::Thumb Gallery::Thumbnail(const std::wstring& a_picture, int a_most)
 	{
 		std::scoped_lock lock(_lock);
 		auto&            t = _thumbs[a_picture];
 		t.used = _frame;
-		if (!t.asked) {
+		const int most = std::clamp(a_most, 32, 2048);
+		if (!t.asked && !t.failed && (most > t.most + 2 || most * 3 < t.most * 2)) {  // (the old one's shown meanwhile)
 			t.asked = true;
+			t.most = most;
 			_wanted.push_front(a_picture);
 			_wakeThumbs.notify_one();
 		}
@@ -856,22 +857,28 @@ namespace pt
 		::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 		for (;;) {
 			std::wstring picture;
+			int          most = 0;
 			{
 				std::unique_lock lock(_lock);
 				_wakeThumbs.wait(lock, [this] { return !_wanted.empty(); });
 				picture = std::move(_wanted.front());
 				_wanted.pop_front();
 				// scrolled past before its turn came: asked for again if it's back in view
-				if (auto it = _thumbs.find(picture); it != _thumbs.end() && it->second.used + 120 < _frame) {
+				const auto it = _thumbs.find(picture);
+				if (it == _thumbs.end()) {
+					continue;
+				}
+				if (it->second.used + 120 < _frame) {
 					_thumbs.erase(it);
 					continue;
 				}
+				most = it->second.most;
 			}
 			bake::Image img;
 			std::string error;
 			bool        ok = false;
 			try {
-				ok = files::Decode(files::Locate(picture), kThumb, img, error);
+				ok = files::Decode(files::Locate(picture), most, img, error);
 			} catch (const std::exception& e) {
 				error = e.what();
 			}
@@ -880,9 +887,8 @@ namespace pt
 			}
 			std::scoped_lock lock(_lock);
 			if (auto it = _thumbs.find(picture); it != _thumbs.end()) {
+				it->second.asked = false;
 				it->second.failed = !ok;
-				it->second.w = img.w;
-				it->second.h = img.h;
 				it->second.pixels = std::move(img);
 			}
 		}
@@ -958,12 +964,17 @@ namespace pt
 
 		int minis = 0;
 		for (auto& [picture, t] : _thumbs) {
-			if (t.pixels.px.empty() || t.view) {
+			if (t.pixels.px.empty()) {
 				continue;
 			}
 			if (++minis > 8) {
 				break;
 			}
+			if (t.view) {
+				_old.emplace_back(_frame, std::exchange(t.view, nullptr));  // (it may be in this frame still)
+			}
+			t.w = t.pixels.w;
+			t.h = t.pixels.h;
 			D3D11_TEXTURE2D_DESC desc{};
 			desc.Width = static_cast<UINT>(t.w);
 			desc.Height = static_cast<UINT>(t.h);

@@ -554,7 +554,8 @@ namespace pt::Hud
 			const files::Picture* clicked = nullptr;
 			Pen::PushClipRect(g_pen, { a_x0 - pad, a_y - pad }, { a_x1 + pad, a_y + a_height + pad }, true);
 			for (std::size_t i = 0; i < a_shown.size(); ++i) {
-				const float x0 = start + at[i], x1 = start + at[i + 1] - gap, y1 = a_y + a_height;
+				// (whole pixels: the pictures are made to fit them one for one)
+				const float x0 = std::round(start + at[i]), x1 = x0 + std::round(at[i + 1] - gap - at[i]), y1 = a_y + a_height;
 				if (x1 < a_x0 || x0 > a_x1) {
 					continue;  // (a thousand pictures cost nothing)
 				}
@@ -568,7 +569,9 @@ namespace pt::Hud
 				PopID();
 				a_hot = hot ? &picture : a_hot;
 				Box(x0, a_y, x1, y1, g_ink);
-				const auto thumb = Gallery::Get().Thumbnail(picture.path);
+				const float shape = picture.aspect > 0.0f ? picture.aspect : 2.0f;
+				const float tall = std::max(a_height, (x1 - x0) / shape);
+				const auto  thumb = Gallery::Get().Thumbnail(picture.path, static_cast<int>(std::ceil(tall * std::max(shape, 1.0f))));
 				if (thumb.view && thumb.w > 0 && thumb.h > 0) {
 					// filling its place: what's over is cut off
 					const float is = static_cast<float>(thumb.w) / thumb.h, wants = (x1 - x0) / a_height;
@@ -868,7 +871,7 @@ namespace pt::Hud
 		const float shade = y1 - 480.0f * k, solid = y1 - 366.0f * k;
 		Pen::AddRectFilledMultiColor(g_pen, { at.x, shade }, { at.x + screen.x, solid }, Black(0), Black(0), Faded(Black(216), back), Faded(Black(216), back));
 		Pen::AddRectFilledMultiColor(g_pen, { at.x, solid }, { at.x + screen.x, y1 }, Faded(Black(216), back), Faded(Black(216), back), Faded(Black(246), back), Faded(Black(246), back));
-		const float folderY = y1 - 344.0f * k, stripY = y1 - 300.0f * k, stripH = 140.0f * k, shapeY = y1 - 120.0f * k, keysY = y1 - 48.0f * k;
+		const float folderY = y1 - 344.0f * k, stripY = std::round(y1 - 300.0f * k), stripH = std::round(140.0f * k), shapeY = y1 - 120.0f * k, keysY = y1 - 48.0f * k;
 		{
 			std::vector<Tab> tabs{ { Upper(T("window.all")), g_folder == "\1" } };
 			const bool       some = choices.folders.size() > 1 || (choices.folders.size() == 1 && !choices.folders[0].empty());
