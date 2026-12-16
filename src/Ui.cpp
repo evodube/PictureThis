@@ -12,7 +12,6 @@
 #include "Tasks.h"
 #include "Text.h"
 #include "Stroll.h"
-#include "View.h"
 
 namespace pt::Ui
 {
@@ -300,7 +299,6 @@ namespace pt::Ui
 			Gallery::Get().Refresh();
 		}
 		stroll::Install();
-		view::Install();
 		g_fresh = true;
 		g_window->BlockUserInput = true;
 		g_window->IsOpen = true;

@@ -359,25 +359,7 @@ namespace pt::Hud
 				corners = g_corners;
 			}
 			const auto spots = corners ? view::Project(*corners) : std::nullopt;
-			// While the view's moving fast it's never quite in step with the picture (frame generation shows the world in
-			// between): it fades then, and is back as soon as you're still
-			static std::optional<std::array<RE::NiPoint3, 8>> before;
-			static view::Spot                                 last{};
-			static float                                      shown = 0.0f;
 			if (!spots) {
-				before.reset();
-				shown = 0.0f;
-				return;
-			}
-			const bool  same = before && (*before)[0].x == (*corners)[0].x && (*before)[0].y == (*corners)[0].y && (*before)[0].z == (*corners)[0].z;
-			const float moved = same ? std::hypot(((*spots)[0].x - last.x) * a_screen.x, ((*spots)[0].y - last.y) * a_screen.y) / g_k : 0.0f;
-			const auto* io = GetIO();
-			const float step = io ? std::clamp(io->DeltaTime, 0.0f, 0.1f) : 0.016f;
-			const float want = std::clamp(1.0f - (moved - 1.0f) / 2.0f, 0.0f, 1.0f);
-			shown = want < shown ? want : std::min(want, shown + step * 6.0f);
-			before = corners;
-			last = (*spots)[0];
-			if (shown <= 0.01f) {
 				return;
 			}
 			std::array<ImVec2, 8> on{};
@@ -402,8 +384,8 @@ namespace pt::Hud
 				round.pop_back();
 			}
 			const int n = static_cast<int>(round.size());
-			Pen::AddPolyline(g_pen, round.data(), n, Black(static_cast<int>(150 * shown)), ImDrawFlags_Closed, 6.0f * g_k);
-			Pen::AddPolyline(g_pen, round.data(), n, (g_main & 0x00FFFFFF) | (static_cast<ImU32>(255 * shown) << 24), ImDrawFlags_Closed, 2.5f * g_k);
+			Pen::AddPolyline(g_pen, round.data(), n, Black(150), ImDrawFlags_Closed, 6.0f * g_k);
+			Pen::AddPolyline(g_pen, round.data(), n, g_main, ImDrawFlags_Closed, 2.5f * g_k);
 		}
 
 		struct Choices
