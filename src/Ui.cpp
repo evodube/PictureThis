@@ -11,7 +11,7 @@
 #include "Sizes.h"
 #include "Tasks.h"
 #include "Text.h"
-#include "Walk.h"
+#include "Stroll.h"
 
 namespace pt::Ui
 {
@@ -298,7 +298,7 @@ namespace pt::Ui
 		if (!Gallery::Get().Pictures()) {
 			Gallery::Get().Refresh();
 		}
-		walk::Install();
+		stroll::Install();
 		g_fresh = true;
 		g_window->BlockUserInput = true;
 		g_window->IsOpen = true;
@@ -326,7 +326,7 @@ namespace pt::Ui
 		const bool open = g_window && g_window->IsOpen.load();
 		if (!open) {
 			g_typing = false;
-			walk::Set(0.0f, 0.0f);
+			stroll::Set(0.0f, 0.0f);
 		}
 		static bool wasOpen = false;
 		if (std::exchange(wasOpen, open) && !open) {
@@ -365,7 +365,7 @@ namespace pt::Ui
 			tracked = now;
 			OnGame([]() {
 				tracking = false;
-				walk::Apply();
+				stroll::Apply();
 				Hud::Track(RE::TESForm::GetFormByID<RE::TESObjectREFR>(g_target));
 			});
 		}

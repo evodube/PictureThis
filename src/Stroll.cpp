@@ -1,6 +1,6 @@
-#include "Walk.h"
+#include "Stroll.h"
 
-namespace pt::walk
+namespace pt::stroll
 {
 	namespace
 	{

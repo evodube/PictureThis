@@ -11,7 +11,7 @@
 #include "Sizes.h"
 #include "Tasks.h"
 #include "Text.h"
-#include "Walk.h"
+#include "Stroll.h"
 
 namespace pt::Hud
 {
@@ -961,7 +961,7 @@ namespace pt::Hud
 		{
 			// walking about, unless it's a name that's being typed
 			const auto held = [&](ImGuiKey a_key) { return !typing && !g_typed && IsKeyDown(a_key) ? 1.0f : 0.0f; };
-			walk::Set(held(ImGuiKey_D) - held(ImGuiKey_A), held(ImGuiKey_W) - held(ImGuiKey_S));
+			stroll::Set(held(ImGuiKey_D) - held(ImGuiKey_A), held(ImGuiKey_W) - held(ImGuiKey_S));
 		}
 		if (Pressed(ImGuiKey_LeftArrow, true) || (browsing && g_push[kLeft])) {
 			flip(-1);
