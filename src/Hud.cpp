@@ -22,7 +22,7 @@ namespace pt::Hud
 
 		// ---- the painting's corners in the world
 		std::mutex                                  g_lock;
-		std::optional<std::array<RE::NiPoint3, 4>> g_corners;
+		std::optional<std::array<RE::NiPoint3, 8>> g_corners;
 
 		// ---- the menu's own (render thread)
 		char               g_search[128]{};
@@ -39,6 +39,7 @@ namespace pt::Hud
 
 		// ---- this frame's
 		ImDrawList* g_pen = nullptr;
+		bool        g_looking = false;  // the right button's held: the mouse turns the view
 		bool        g_padOn = false;  // the controller's what was used last
 		float       g_k = 1.0f;  // pixels to a unit of the layout, which is 1080 high
 		ImU32       g_main = 0, g_soft = 0, g_dim = 0, g_plate = 0, g_ink = 0;
@@ -165,7 +166,7 @@ namespace pt::Hud
 			SetMouseCursor(ImGuiMouseCursor_None);
 			ImVec2 at{};
 			GetMousePos(&at);
-			if (g_padOn || at.x < -10000.0f) {
+			if (g_padOn || g_looking || at.x < -10000.0f) {
 				return;
 			}
 			const float s = 26.0f * g_k;
@@ -347,10 +348,11 @@ namespace pt::Hud
 			g_name[n] = '\0';
 		}
 
-		// the line round the painting itself, where it stands in the world
+		// the line round the painting itself, where it stands in the world: round all of it, its sides too, from wherever it's
+		// looked at
 		void Outline(const ImVec2& a_at, const ImVec2& a_screen)
 		{
-			std::optional<std::array<RE::NiPoint3, 4>> corners;
+			std::optional<std::array<RE::NiPoint3, 8>> corners;
 			{
 				std::scoped_lock lock(g_lock);
 				corners = g_corners;
@@ -359,20 +361,34 @@ namespace pt::Hud
 			if (!camera) {
 				return;
 			}
-			std::array<ImVec2, 4> on{};
-			for (std::size_t i = 0; i < 4; ++i) {
+			std::array<ImVec2, 8> on{};
+			for (std::size_t i = 0; i < on.size(); ++i) {
 				float x = 0.0f, y = 0.0f, z = 0.0f;
 				if (!camera->WorldPtToScreenPt3((*corners)[i], x, y, z, 1e-5f) || !(std::abs(x) < 6.0f) || !(std::abs(y) < 6.0f)) {
 					return;  // (behind you, or as good as)
 				}
 				on[i] = { a_at.x + x * a_screen.x, a_at.y + (1.0f - y) * a_screen.y };
 			}
-			for (std::size_t i = 0; i < 4; ++i) {
-				Pen::AddLine(g_pen, on[i], on[(i + 1) % 4], Black(150), 6.0f * g_k);
+			// the outermost of them, one after the other
+			std::ranges::sort(on, [](const ImVec2& a_a, const ImVec2& a_b) { return a_a.x != a_b.x ? a_a.x < a_b.x : a_a.y < a_b.y; });
+			const auto turn = [](const ImVec2& a_o, const ImVec2& a_a, const ImVec2& a_b) {
+				return (a_a.x - a_o.x) * (a_b.y - a_o.y) - (a_a.y - a_o.y) * (a_b.x - a_o.x);
+			};
+			std::vector<ImVec2> round;
+			for (const bool back : { false, true }) {
+				const auto first = round.size();
+				for (std::size_t i = 0; i < on.size(); ++i) {
+					const auto& p = on[back ? on.size() - 1 - i : i];
+					while (round.size() >= first + 2 && turn(round[round.size() - 2], round.back(), p) <= 0.0f) {
+						round.pop_back();
+					}
+					round.push_back(p);
+				}
+				round.pop_back();
 			}
-			for (std::size_t i = 0; i < 4; ++i) {
-				Pen::AddLine(g_pen, on[i], on[(i + 1) % 4], g_main, 2.5f * g_k);
-			}
+			const int n = static_cast<int>(round.size());
+			Pen::AddPolyline(g_pen, round.data(), n, Black(150), ImDrawFlags_Closed, 6.0f * g_k);
+			Pen::AddPolyline(g_pen, round.data(), n, g_main, ImDrawFlags_Closed, 2.5f * g_k);
 		}
 
 		struct Choices
@@ -513,7 +529,7 @@ namespace pt::Hud
 		}
 
 		// the pictures, side by side: the one clicked, or null
-		const files::Picture* Strip(const std::vector<const files::Picture*>& a_shown, int a_now, float a_x0, float a_x1, float a_y, float a_height, bool& a_over,
+		const files::Picture* Strip(const std::vector<const files::Picture*>& a_shown, int a_now, float a_x0, float a_x1, float a_y, float a_height, bool a_wheel,
 			const files::Picture*& a_hot)
 		{
 			const float        gap = 26.0f * g_k, pad = 13.0f * g_k, view = a_x1 - a_x0;
@@ -522,8 +538,12 @@ namespace pt::Hud
 				const float aspect = a_shown[i]->aspect > 0.0f ? a_shown[i]->aspect : 1.0f;
 				at[i + 1] = at[i] + a_height * std::clamp(aspect, 0.55f, 2.0f) + gap;
 			}
-			const float all = at.back() - gap, most = std::max(0.0f, all - view);
-			a_over = Over(a_x0 - 60.0f * g_k, a_y - pad, a_x1 + 60.0f * g_k, a_y + a_height + pad);
+			// (when they all fit there's nothing more to see, but they can still be slid from one end to the other)
+			const float all = at.back() - gap, least = std::min(0.0f, all - view), most = std::max(0.0f, all - view);
+			static float last = -1.0f;
+			if (std::exchange(last, all) != all && all <= view) {
+				g_scroll = g_scrollTo = least * 0.5f;
+			}
 			auto* io = GetIO();
 
 			// taken hold of and pulled along; let go of in mid-pull, it rolls on a bit
@@ -550,20 +570,20 @@ namespace pt::Hud
 				}
 				was = mouse.x;
 			}
-			if (a_over && io && std::abs(io->MouseWheel) > 0.01f && std::abs(io->MouseWheel) < 50.0f) {
+			if (a_wheel && io && std::abs(io->MouseWheel) > 0.01f && std::abs(io->MouseWheel) < 50.0f) {
 				g_scrollTo -= io->MouseWheel * 330.0f * g_k;
 			}
-			if (std::exchange(g_centre, false) && a_now >= 0) {
+			if (std::exchange(g_centre, false) && a_now >= 0 && all > view) {
 				const auto i = static_cast<std::size_t>(a_now);
 				g_scrollTo = (at[i] + at[i + 1] - gap) * 0.5f - view * 0.5f;
 			}
-			g_scrollTo = std::clamp(g_scrollTo, 0.0f, most);
+			g_scrollTo = std::clamp(g_scrollTo, least, most);
 			const float step = io ? std::clamp(io->DeltaTime, 0.0f, 0.1f) : 0.016f;
 			g_scroll += (g_scrollTo - g_scroll) * std::min(1.0f, step * 14.0f);
-			g_scroll = std::clamp(g_scroll, 0.0f, most);
+			g_scroll = std::clamp(g_scroll, least, most);
 
 			pulled &= held;
-			const float           start = all <= view ? a_x0 + (view - all) * 0.5f : a_x0 - g_scroll;
+			const float           start = a_x0 - g_scroll;
 			const files::Picture* clicked = nullptr;
 			Pen::PushClipRect(g_pen, { a_x0 - pad, a_y - pad }, { a_x1 + pad, a_y + a_height + pad }, true);
 			for (std::size_t i = 0; i < a_shown.size(); ++i) {
@@ -907,7 +927,6 @@ namespace pt::Hud
 			}
 			Box(x0, folderY + 22.0f * k, x1, folderY + 24.0f * k, g_dim);
 		}
-		bool                  over = false;
 		const files::Picture* hot = nullptr;
 		if (shown.empty()) {
 			const auto text = !all ? T("window.looking") : all->empty() ? T("window.empty") : T("window.nomatch");
@@ -915,7 +934,7 @@ namespace pt::Hud
 			if (all && all->empty()) {
 				Write(Fit(Narrow(files::ShownFolder().wstring()), 20.0f, x1 - x0), 20.0f, (x0 + x1) * 0.5f, stripY + stripH * 0.4f + 34.0f * k, g_soft, 0);
 			}
-		} else if (const auto* picked = Strip(shown, current, x0 + 40.0f * k, x1 - 40.0f * k, stripY, stripH, over, hot)) {
+		} else if (const auto* picked = Strip(shown, current, x0 + 40.0f * k, x1 - 40.0f * k, stripY, stripH, !g_options, hot)) {
 			hang(*picked);
 		}
 		{
@@ -981,6 +1000,8 @@ namespace pt::Hud
 			// walking about, unless it's a name that's being typed
 			const auto held = [&](ImGuiKey a_key) { return !typing && !g_typed && IsKeyDown(a_key) ? 1.0f : 0.0f; };
 			stroll::Set(held(ImGuiKey_D) - held(ImGuiKey_A), held(ImGuiKey_W) - held(ImGuiKey_S));
+			g_looking = IsMouseDown(1);
+			stroll::Look(g_looking);
 		}
 		if (Pressed(ImGuiKey_LeftArrow, true) || (browsing && g_push[kLeft])) {
 			flip(-1);
@@ -1033,7 +1054,7 @@ namespace pt::Hud
 					{ "T", Upper(T("picture.turn")), 4 },
 					{ "F", Upper(T("hud.find")), 5 },
 					{ "WASD", Upper(T("hud.walk")), 0 },
-					{ Upper(T("hud.wheel")), Upper(T("picture.zoom")), 0 },
+					{ Upper(T("hud.right")), Upper(T("hud.look")), 0 },
 					{ "O", Upper(T("hud.menu")), 7 },
 					{ Upper(T("hud.esc")), Upper(T("hud.exit")), 6 },
 				};
@@ -1082,16 +1103,6 @@ namespace pt::Hud
 				}
 				Write(key.what, size, x + wide + between, keysY, g_main);
 				x += step;
-			}
-		}
-
-		// ------------------------------------------------ the wheel, anywhere else: zoom
-		const auto* io = GetIO();
-		const bool  bottom = g_options || IsMouseHoveringRect({ at.x, solid }, { at.x + screen.x, y1 }, false);
-		if (io && !over && !bottom && std::abs(io->MouseWheel) > 0.01f && std::abs(io->MouseWheel) < 50.0f) {
-			const int by = io->MouseWheel > 0.0f ? 1 : -1;
-			if (hung) {
-				OnGame([target, next = now->nudge.zoom + by * 10]() { Gallery::Get().Zoom(target, next); });
 			}
 		}
 

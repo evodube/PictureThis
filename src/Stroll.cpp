@@ -1,11 +1,36 @@
 #include "Stroll.h"
 
+#include <numbers>
+
 namespace pt::stroll
 {
 	namespace
 	{
 		std::atomic<float> g_right{ 0.0f }, g_forward{ 0.0f };
 		std::atomic<bool>  g_moving{ false };
+		std::atomic<int>   g_across{ 0 }, g_down{ 0 };  // how far the mouse has gone that the view hasn't turned yet
+		std::atomic<bool>  g_looking{ false };
+
+		// the view, by what the mouse has moved: by the player's own heading and pitch, as fast as the game's set to
+		void Turn()
+		{
+			const int across = g_across.exchange(0), down = g_down.exchange(0);
+			auto*     player = across || down ? RE::PlayerCharacter::GetSingleton() : nullptr;
+			if (!player) {
+				return;
+			}
+			static const auto* speed = RE::GetINISetting("fMouseHeadingSensitivity:Controls"sv);
+			static const auto* invert = RE::GetINISetting("bInvertYValues:Controls"sv);
+			const float        by = 0.0022f * (speed ? std::clamp(speed->GetFloat() / 0.03f, 0.3f, 3.0f) : 1.0f);
+			constexpr float    kTurn = 2.0f * std::numbers::pi_v<float>, kSteepest = 1.55f;
+			if (across) {
+				const float to = std::fmod(player->data.angle.z + static_cast<float>(across) * by, kTurn);
+				player->SetHeading(to < 0.0f ? to + kTurn : to);
+			}
+			if (down) {
+				player->data.angle.x = std::clamp(player->data.angle.x + static_cast<float>(invert && invert->GetBinary() ? -down : down) * by, -kSteepest, kSteepest);
+			}
+		}
 
 		using Process_t = void (*)(RE::BSInputEventReceiver*, const RE::InputEvent*);
 		Process_t g_original{ nullptr };
@@ -44,8 +69,31 @@ namespace pt::stroll
 		}
 	}
 
+	void Look(bool a_held) noexcept
+	{
+		static POINT home{}, last{};
+		const bool   was = g_looking.exchange(a_held);
+		POINT        now{};
+		if (!a_held || !::GetCursorPos(&now)) {
+			return;
+		}
+		if (!was) {
+			home = last = now;
+			return;
+		}
+		g_across += now.x - last.x;
+		g_down += now.y - last.y;
+		last = now;
+		if ((now.x != home.x || now.y != home.y) && ::SetCursorPos(home.x, home.y)) {
+			::GetCursorPos(&last);  // (wherever that's left it)
+		}
+	}
+
+	bool Looking() noexcept { return g_looking; }
+
 	void Apply()
 	{
+		Turn();
 		if (!g_moving) {
 			return;
 		}

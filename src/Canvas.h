@@ -45,8 +45,8 @@ namespace pt::canvas
 	// the painting whose front the player's looking at
 	[[nodiscard]] RE::NiPointer<RE::TESObjectREFR> Aimed(float a_reach);
 
-	// the four corners of its front in the world, one after the other round it (main thread)
-	[[nodiscard]] std::optional<std::array<RE::NiPoint3, 4>> Corners(RE::TESObjectREFR* a_ref);
+	// the eight corners of the box it fits in, in the world (main thread)
+	[[nodiscard]] std::optional<std::array<RE::NiPoint3, 8>> Corners(RE::TESObjectREFR* a_ref);
 
 	// its canvas, if it's loaded (main thread). a_not: the frame, when that has a texture of ours on it already
 	[[nodiscard]] std::optional<Found> Find(RE::TESObjectREFR* a_ref, const RE::BSGeometry* a_not = nullptr);

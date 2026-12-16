@@ -188,6 +188,45 @@ namespace pt::canvas
 			}
 		}
 
+		struct Extent
+		{
+			Point lo{ FLT_MAX, FLT_MAX, FLT_MAX }, hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+		};
+
+		// a_box, made to hold a_geom too: every point of it, in a_root's own space
+		void Stretch(Extent& a_box, RE::BSGeometry* a_geom, RE::NiAVObject* a_root)
+		{
+			using Vertex = RE::BSGraphics::Vertex;
+			auto* tri = a_geom->IsTriShape();
+			auto* data = static_cast<RE::BSGraphics::TriShape*>(a_geom->rendererData);
+			if (!tri || !data || !data->vertexBuffer || !data->vertexBuffer->data) {
+				return;
+			}
+			auto                desc = a_geom->vertexDesc;
+			const std::uint32_t stride = desc.GetSize();
+			const bool          full = desc.HasFlag(Vertex::Flags::VF_FULLPREC);
+			if ((full ? 12u : 6u) > stride) {
+				return;
+			}
+			const auto* bytes = static_cast<const std::uint8_t*>(data->vertexBuffer->data);
+			for (std::uint32_t i = 0; i < tri->numVertices; ++i) {
+				const auto* at = bytes + static_cast<std::size_t>(i) * stride;
+				Point       p;
+				if (full) {
+					float f[3];
+					std::memcpy(f, at, sizeof(f));
+					p = { f[0], f[1], f[2] };
+				} else {
+					std::uint16_t h[3];
+					std::memcpy(h, at, sizeof(h));
+					p = { HalfToFloat(h[0]), HalfToFloat(h[1]), HalfToFloat(h[2]) };
+				}
+				p = ToLocal(a_root->world, ToWorld(a_geom->world, p));
+				a_box.lo = { std::min(a_box.lo.x, p.x), std::min(a_box.lo.y, p.y), std::min(a_box.lo.z, p.z) };
+				a_box.hi = { std::max(a_box.hi.x, p.x), std::max(a_box.hi.y, p.y), std::max(a_box.hi.z, p.z) };
+			}
+		}
+
 		bool IsSRGB(RE::NiTexture* a_tex)
 		{
 			auto* rt = a_tex ? a_tex->rendererTexture : nullptr;
@@ -343,18 +382,39 @@ namespace pt::canvas
 		return best;
 	}
 
-	std::optional<std::array<RE::NiPoint3, 4>> Corners(RE::TESObjectREFR* a_ref)
+	std::optional<std::array<RE::NiPoint3, 8>> Corners(RE::TESObjectREFR* a_ref)
 	{
 		auto* root = a_ref ? a_ref->Get3D() : nullptr;
 		auto* base = root ? a_ref->GetObjectReference() : nullptr;
 		if (!base || !base->IsBoundObject()) {
 			return std::nullopt;
 		}
-		const auto&     lo = static_cast<RE::TESBoundObject*>(base)->boundData.boundMin;
-		const auto&     hi = static_cast<RE::TESBoundObject*>(base)->boundData.boundMax;
-		constexpr float kRoom = 1.5f;
-		const float     x0 = lo.x - kRoom, x1 = hi.x + kRoom, z0 = lo.z - kRoom, z1 = hi.z + kRoom, y = lo.y;
-		return std::array{ ToWorld(root->world, { x0, y, z1 }), ToWorld(root->world, { x1, y, z1 }), ToWorld(root->world, { x1, y, z0 }), ToWorld(root->world, { x0, y, z0 }) };
+		static std::map<std::string, Extent> known;  // (the same for every one of a model)
+		auto [it, fresh] = known.try_emplace(ModelPath(a_ref));
+		auto& box = it->second;
+		if (fresh) {
+			std::vector<RE::BSGeometry*> all;
+			Collect(root, all);
+			for (auto* geom : all) {
+				if (LitMaterial(ShaderOf(geom))) {
+					Stretch(box, geom, root);
+				}
+			}
+			const auto& lo = static_cast<RE::TESBoundObject*>(base)->boundData.boundMin;
+			const auto& hi = static_cast<RE::TESBoundObject*>(base)->boundData.boundMax;
+			log::info("{}: from {:.1f} {:.1f} {:.1f} to {:.1f} {:.1f} {:.1f} (its record: {} {} {} to {} {} {})", it->first, box.lo.x, box.lo.y, box.lo.z,
+				box.hi.x, box.hi.y, box.hi.z, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
+			if (box.lo.x >= box.hi.x || box.lo.z >= box.hi.z) {
+				box.lo = { static_cast<float>(lo.x), static_cast<float>(lo.y), static_cast<float>(lo.z) };
+				box.hi = { static_cast<float>(hi.x), static_cast<float>(hi.y), static_cast<float>(hi.z) };
+			}
+		}
+		constexpr float          kRoom = 0.75f;
+		std::array<Point, 8> out;
+		for (std::size_t i = 0; i < out.size(); ++i) {
+			out[i] = ToWorld(root->world, { i & 1 ? box.hi.x + kRoom : box.lo.x - kRoom, i & 2 ? box.hi.y : box.lo.y, i & 4 ? box.hi.z + kRoom : box.lo.z - kRoom });
+		}
+		return out;
 	}
 
 	std::optional<Found> Find(RE::TESObjectREFR* a_ref, const RE::BSGeometry* a_not)

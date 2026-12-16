@@ -327,6 +327,7 @@ namespace pt::Ui
 		if (!open) {
 			g_typing = false;
 			stroll::Set(0.0f, 0.0f);
+			stroll::Look(false);
 		}
 		static bool wasOpen = false;
 		if (std::exchange(wasOpen, open) && !open) {
@@ -361,7 +362,7 @@ namespace pt::Ui
 		// where the painting is, for the line round it
 		static DWORD             tracked = 0;
 		static std::atomic<bool> tracking{ false };
-		if (open && now - tracked >= 60 && !tracking.exchange(true)) {
+		if (open && (now - tracked >= 60 || stroll::Looking()) && !tracking.exchange(true)) {
 			tracked = now;
 			OnGame([]() {
 				tracking = false;
