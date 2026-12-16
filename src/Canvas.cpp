@@ -343,6 +343,20 @@ namespace pt::canvas
 		return best;
 	}
 
+	std::optional<std::array<RE::NiPoint3, 4>> Corners(RE::TESObjectREFR* a_ref)
+	{
+		auto* root = a_ref ? a_ref->Get3D() : nullptr;
+		auto* base = root ? a_ref->GetObjectReference() : nullptr;
+		if (!base || !base->IsBoundObject()) {
+			return std::nullopt;
+		}
+		const auto&     lo = static_cast<RE::TESBoundObject*>(base)->boundData.boundMin;
+		const auto&     hi = static_cast<RE::TESBoundObject*>(base)->boundData.boundMax;
+		constexpr float kRoom = 1.5f;
+		const float     x0 = lo.x - kRoom, x1 = hi.x + kRoom, z0 = lo.z - kRoom, z1 = hi.z + kRoom, y = lo.y;
+		return std::array{ ToWorld(root->world, { x0, y, z1 }), ToWorld(root->world, { x1, y, z1 }), ToWorld(root->world, { x1, y, z0 }), ToWorld(root->world, { x0, y, z0 }) };
+	}
+
 	std::optional<Found> Find(RE::TESObjectREFR* a_ref, const RE::BSGeometry* a_not)
 	{
 		auto* root = a_ref ? a_ref->Get3D() : nullptr;

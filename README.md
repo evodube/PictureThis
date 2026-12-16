@@ -9,6 +9,8 @@ press **P** (or activate it), and choose a picture. No Creation Kit, no DDS file
 - The game's own paintings of the same models work too, wherever they stand as objects of their own.
 - PNG, JPG and WEBP (stills), in `Data\PictureThis` or any folder you name in the INI.
 - Any size from 25% to 400%: Shift and the mouse wheel in build mode (holding it or looking at it), or the slider in the window.
+- The pictures come up over the game like build mode's own menu, in your HUD's colour, and the painting changes as you go
+  through them (or in a plain window, if you'd rather).
 - Give each one a name of its own: that's what it says when you look at it.
 - The wooden frames come in ten more finishes (ash to ebony, black, white), chosen next to the picture.
 - Sorted by shape by themselves (square, landscape, portrait), in every folder: the window opens on the ones that fit the frame.

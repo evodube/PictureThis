@@ -3,6 +3,7 @@
 #include "F4SEMenuFramework.h"
 #include "Forms.h"
 #include "Gallery.h"
+#include "Hud.h"
 #include "Lang.h"
 #include "MenuWatch.h"
 #include "Settings.h"
@@ -309,6 +310,15 @@ namespace pt::Ui
 				return;
 			}
 			const bool fresh = g_fresh.exchange(false);
+			if (Settings::Get().menu == 0) {
+				const auto [stays, typing] = Hud::Draw({ target, fresh, g_fits, g_aspect, g_framed, g_clean, g_size });
+				g_typing = typing;
+				if (!stays) {
+					g_typing = false;
+					g_window->IsOpen = false;
+				}
+				return;
+			}
 			SetNextWindowPos({ viewport->Pos.x + viewport->Size.x * 0.5f, viewport->Pos.y + viewport->Size.y * 0.5f }, ImGuiCond_Appearing, { 0.5f, 0.5f });
 			SetNextWindowSize({ viewport->Size.x * 0.6f, viewport->Size.y * 0.7f }, ImGuiCond_FirstUseEver);
 			g_tile = std::clamp(viewport->Size.y * 0.13f, 100.0f, 280.0f);
@@ -545,6 +555,14 @@ namespace pt::Ui
 				size = s.maxSize >= kSizes[i] ? i : size;
 			}
 			Separator();
+			Say(T("settings.menu"));
+			for (int i = 0; i < 2; ++i) {
+				SameLine();
+				if (RadioButton(T(i == 0 ? "settings.menu.hud" : "settings.menu.window"), s.menu == i)) {
+					s.menu = i;
+					changed = true;
+				}
+			}
 			Say(T("settings.fit"));
 			SameLine();
 			auto fit = static_cast<bake::Fit>(s.fit);
@@ -765,6 +783,17 @@ namespace pt::Ui
 				!F4SEMenuFramework::IsAnyBlockingWindowOpened()) {
 				OnGame(NothingActivated);
 			}
+		}
+
+		// where the painting is, for the line round it
+		static DWORD             tracked = 0;
+		static std::atomic<bool> tracking{ false };
+		if (open && Settings::Get().menu == 0 && now - tracked >= 60 && !tracking.exchange(true)) {
+			tracked = now;
+			OnGame([]() {
+				tracking = false;
+				Hud::Track(RE::TESForm::GetFormByID<RE::TESObjectREFR>(g_target));
+			});
 		}
 
 		if (now - last >= 250 && !queued.exchange(true)) {
