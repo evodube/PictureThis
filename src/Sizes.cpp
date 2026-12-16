@@ -4,7 +4,6 @@
 #include "Forms.h"
 #include "Gallery.h"
 #include "MenuWatch.h"
-#include "Settings.h"
 
 namespace pt::sizes
 {
@@ -112,20 +111,6 @@ namespace pt::sizes
 			}
 			log::info("{:08X}: {}% now (was {}%){}", a_ref->GetFormID(), forms::SizeOf(a_ref), a_from, same ? (g_busy ? ", loaded again for its collision" : "") : ", its model's being loaded again");
 		}
-	}
-
-	RE::NiPointer<RE::TESObjectREFR> Target()
-	{
-		if (!menus::Workshop()) {
-			return {};
-		}
-		if (const auto* held = RE::Workshop::GetPlacementItem(); held && *held) {
-			if (auto ref = held->get()) {
-				return forms::IsBlank(ref.get()) ? ref : nullptr;  // (something else in hand: the wheel moves that)
-			}
-		}
-		auto aimed = canvas::Aimed(Settings::Get().reach);
-		return aimed && forms::IsBlank(aimed.get()) ? aimed : nullptr;
 	}
 
 	int Change(RE::TESObjectREFR* a_ref, int a_percent)

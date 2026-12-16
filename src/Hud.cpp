@@ -1008,7 +1008,6 @@ namespace pt::Hud
 					{ "T", Upper(T("picture.turn")), 4 },
 					{ "F", Upper(T("hud.find")), 5 },
 					{ Upper(T("hud.wheel")), Upper(T("picture.zoom")), 0 },
-					{ Upper(T("hud.shiftwheel")), Upper(T("picture.size")), 0 },
 					{ "O", Upper(T("hud.menu")), 7 },
 					{ Upper(T("hud.esc")), Upper(T("hud.exit")), 6 },
 				};
@@ -1060,18 +1059,12 @@ namespace pt::Hud
 			}
 		}
 
-		// ------------------------------------------------ the wheel, anywhere else: zoom, or with Shift the whole thing's size
+		// ------------------------------------------------ the wheel, anywhere else: zoom
 		const auto* io = GetIO();
 		const bool  bottom = g_options || IsMouseHoveringRect({ at.x, solid }, { at.x + screen.x, y1 }, false);
 		if (io && !over && !bottom && std::abs(io->MouseWheel) > 0.01f && std::abs(io->MouseWheel) < 50.0f) {
 			const int by = io->MouseWheel > 0.0f ? 1 : -1;
-			if ((::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) {
-				if (const int size = a_scene.size; size > 0) {
-					const int next = std::clamp(size + by * forms::kSizeStep, forms::kSmallest, forms::kBiggest);
-					a_scene.size = next;
-					OnGame([target, next]() { sizes::Change(RE::TESForm::GetFormByID<RE::TESObjectREFR>(target), next); });
-				}
-			} else if (hung) {
+			if (hung) {
 				OnGame([target, next = now->nudge.zoom + by * 10]() { Gallery::Get().Zoom(target, next); });
 			}
 		}

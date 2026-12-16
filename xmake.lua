@@ -3,7 +3,7 @@
 includes("lib/commonlibf4")
 
 set_project("PictureThis")
-set_version("0.1.24")
+set_version("0.1.25")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")

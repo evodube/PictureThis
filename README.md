@@ -8,7 +8,7 @@ press **P** (or activate it), and choose a picture. No Creation Kit, no DDS file
   Each holds its own picture, however many you build.
 - The game's own paintings of the same models work too, wherever they stand as objects of their own.
 - PNG, JPG and WEBP (stills), in `Data\PictureThis` or any folder you name in the INI.
-- Any size from 25% to 400%: Shift and the mouse wheel in build mode (holding it or looking at it), or the slider in the window.
+- Any size from 25% to 400%.
 - The pictures come up over the game like build mode's own menu, in your HUD's colour, and the painting changes as you go
   through them (or in a plain window, if you'd rather).
 - Give each one a name of its own: that's what it says when you look at it.

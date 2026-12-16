@@ -11,7 +11,6 @@ namespace pt
 		float        reach{ 700.0f };     // from how far, in game units
 		int          fit{ 0 };            // a newly hung picture: bake::Fit
 		int          maxSize{ 1024 };     // a picture's long side, in pixels: 512, 1024 or 2048
-		bool         wheel{ true };       // Shift + mouse wheel makes the blank you're looking at bigger or smaller (build mode)
 		int          menu{ 0 };           // 0: over the game, like build mode's own; 1: a window
 		int          topSize{ 100 }, topBack{ 100 };        // that menu's title and panel: how big, how solid behind (percent)
 		int          bottomSize{ 100 }, bottomBack{ 100 };  // ...its pictures, the same

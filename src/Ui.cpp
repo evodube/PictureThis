@@ -10,7 +10,6 @@
 #include "Sizes.h"
 #include "Tasks.h"
 #include "Text.h"
-#include "Wheel.h"
 
 namespace pt::Ui
 {
@@ -23,7 +22,6 @@ namespace pt::Ui
 		std::atomic<bool>          g_framed{ false };   // the target's frame can have another finish
 		std::atomic<bool>          g_clean{ false };    // ...and its canvas is white as built
 		std::atomic<int>           g_size{ 0 };         // the target's, in percent; 0: not one of ours, its size isn't ours to change
-		std::atomic<bool>          g_shift{ false };    // Shift's held in build mode: the wheel makes a blank bigger or smaller
 		std::atomic<DWORD>         g_pressed{ 0 };      // when the game's Activate was pressed, until it's been seen to
 		std::atomic<DWORD>         g_activated{ 0 };    // when the player last activated anything that isn't a blank
 		std::atomic<float>         g_aspect{ 0.0f };    // the target's canvas, width / height
@@ -592,8 +590,6 @@ namespace pt::Ui
 			SliderFloat(T("settings.reach"), &s.reach, 100.0f, 2000.0f, "%.0f");
 			changed |= IsItemDeactivatedAfterEdit();
 			Tip(T("settings.reach.tip"));
-			changed |= Checkbox(T("settings.wheel"), &s.wheel);
-			Tip(T("settings.wheel.tip"));
 			Separator();
 			Say(T("settings.folder"));
 			SayWrapped(Narrow(files::ShownFolder().wstring()).c_str());
@@ -616,32 +612,6 @@ namespace pt::Ui
 				}
 			}
 			return false;
-		}
-
-		// (in the middle of the game handing out the frame's input: the resizing waits for its turn)
-		void WheelTurned(bool a_up)
-		{
-			OnGame([by = a_up ? forms::kSizeStep : -forms::kSizeStep]() {
-				if (const auto ref = sizes::Target()) {
-					sizes::Change(ref.get(), forms::SizeOf(ref.get()) + by);
-				}
-			});
-		}
-
-		// build mode with Shift held: is there a blank for the wheel to resize? (if not, the wheel's the game's as ever)
-		void LookForWheel()
-		{
-			const auto  ref = sizes::Target();
-			static bool told[2]{};
-			if (!std::exchange(told[ref ? 1 : 0], true)) {
-				if (ref) {
-					log::info("{:08X}: Shift held in build mode: the wheel makes it bigger or smaller (now {}%{})", ref->GetFormID(),
-						forms::SizeOf(ref.get()), forms::IsHeld(ref.get()) ? ", in hand" : "");
-				} else {
-					log::info("Shift held in build mode, but there's no blank in hand or in front of you");
-				}
-			}
-			wheel::Take(ref && g_shift);
 		}
 
 		struct ActivateSink final : RE::BSTEventSink<RE::TESActivateEvent>
@@ -689,7 +659,6 @@ namespace pt::Ui
 
 	void Register()
 	{
-		wheel::Install(WheelTurned);
 		static bool page = false;
 		const auto  host = F4SEMenuFramework_GetHostModule();
 		if (!host || !::GetProcAddress(host, "AddWindow")) {
@@ -770,20 +739,6 @@ namespace pt::Ui
 		was = down;
 
 		const DWORD now = ::GetTickCount();
-
-		static DWORD             looked = 0;
-		static std::atomic<bool> looking{ false };
-		const bool shift = owner == ::GetCurrentProcessId() && (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-		if (!shift || !Settings::Get().wheel || open || !menus::Workshop() || menus::Blocking()) {
-			g_shift = false;
-			wheel::Take(false);
-		} else if (g_shift = true; now - looked >= 80 && !looking.exchange(true)) {
-			looked = now;
-			OnGame([]() {
-				looking = false;
-				LookForWheel();
-			});
-		}
 
 		if (const auto at = g_pressed.load(); at && now - at >= 200) {
 			g_pressed = 0;
