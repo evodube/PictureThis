@@ -16,6 +16,7 @@ namespace pt::sizes
 			int                 from;  // the size the game last gave it
 			std::uint64_t       when;  // last changed
 			float               shown{ 0.0f };  // the size its model was given in the world
+			bool                told{ false };
 		};
 		std::vector<Pending> g_pending;
 
@@ -27,6 +28,7 @@ namespace pt::sizes
 		};
 		std::vector<Away> g_away;
 		std::atomic<bool> g_busy{ false };
+		std::atomic<bool> g_live{ false };  // one's been given another size that the game hasn't settled yet
 
 		// (the lit posters have wires on them: left alone)
 		bool Wired(RE::TESObjectREFR* a_ref)
@@ -63,16 +65,15 @@ namespace pt::sizes
 			}
 		}
 
-		void Put(const std::vector<Place>& a_places)
+		void Put(const std::vector<Place>& a_places, bool a_redraw = true)
 		{
 			for (const auto& p : a_places) {
 				p.piece->world = p.world;
 				p.piece->worldBound = p.bound;
-				// where it was the frame before, as the game tells anti-aliasing, upscaling and frame generation. For what never
-				// moves it's never brought up to date: they'd see it on its way from the old size to this one in every frame
+				// where it was the frame before: for what never moves the game doesn't bring this up to date
 				p.piece->previousWorld = p.world;
 			}
-			if (!a_places.empty()) {
+			if (a_redraw && !a_places.empty()) {
 				canvas::Redrawn(a_places.front().piece);
 			}
 		}
@@ -137,9 +138,33 @@ namespace pt::sizes
 		if (const auto* root = a_ref->Get3D()) {
 			const auto mine = std::ranges::find_if(g_pending, [&](const Pending& a_p) { return a_p.ref == handle; });
 			mine->shown = root->world.scale;
+			g_live = true;
 		}
 		Gallery::Get().Resized(a_ref->GetFormID(), static_cast<float>(now) / static_cast<float>(was));
 		return now;
+	}
+
+	bool Live() noexcept { return g_live; }
+
+	void Steady()
+	{
+		for (auto& p : g_pending) {
+			const auto ref = p.ref.get();
+			auto*      root = ref && !ref->IsDeleted() && !ref->IsDisabled() ? ref->Get3D() : nullptr;
+			if (!root || p.shown <= 0.0f || root->world.scale <= 0.0f || (menus::Workshop() && forms::IsHeld(ref.get()))) {
+				continue;
+			}
+			const float by = p.shown / root->world.scale;
+			const bool  off = std::abs(by - 1.0f) > 0.001f;
+			if (off && !std::exchange(p.told, true)) {
+				log::info("{:08X}: the game put it back to {:.3f} on screen, not {:.3f}: held there", ref->GetFormID(), root->world.scale, p.shown);
+			}
+			std::vector<Place> places;
+			Pieces(root, root->world.translate, by, places);
+			RE::NiUpdateData data;
+			root->Update(data);
+			Put(places, off);
+		}
 	}
 
 	bool Busy() noexcept { return g_busy; }
@@ -171,14 +196,6 @@ namespace pt::sizes
 		});
 		g_busy = !g_away.empty();
 		if (a_choosing) {
-			for (auto& p : g_pending) {
-				const auto  ref = p.ref.get();
-				const auto* root = ref ? ref->Get3D() : nullptr;
-				if (root && p.shown > 0.0f && std::abs(root->world.scale - p.shown) > 0.001f) {
-					log::info("{:08X}: the game changed its size on screen: {:.3f}, not {:.3f}", ref->GetFormID(), root->world.scale, p.shown);
-					p.shown = 0.0f;
-				}
-			}
 			return;
 		}
 		std::erase_if(g_pending, [&](const Pending& a_p) {
@@ -194,11 +211,13 @@ namespace pt::sizes
 			}
 			return true;
 		});
+		g_live = !g_pending.empty();
 	}
 
 	void Forget()
 	{
 		g_pending.clear();
+		g_live = false;
 		g_away.clear();
 		g_busy = false;
 	}

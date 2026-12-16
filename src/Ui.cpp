@@ -748,6 +748,14 @@ namespace pt::Ui
 			}
 		}
 
+		static std::atomic<bool> steadying{ false };
+		if (sizes::Live() && !steadying.exchange(true)) {
+			OnGame([]() {
+				steadying = false;
+				sizes::Steady();
+			});
+		}
+
 		// where the painting is, for the line round it
 		static DWORD             tracked = 0;
 		static std::atomic<bool> tracking{ false };
