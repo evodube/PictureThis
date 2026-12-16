@@ -536,23 +536,16 @@ namespace pt::Hud
 				at[i + 1] = at[i] + a_height * std::clamp(aspect, 0.55f, 2.0f) + gap;
 			}
 			const auto* io = GetIO();
-			// (where they come to rest: in the middle when they all fit. They can be moved a few pictures past that, and slide back)
-			const float all = at.back() - gap, least = std::min(0.0f, (all - view) * 0.5f), most = all > view ? all - view : least, give = a_height * 1.6f;
-			const float step = io ? std::clamp(io->DeltaTime, 0.0f, 0.1f) : 0.016f;
-			static float rate = 0.0f;       // how fast they're springing, a second
-			static bool  springs = false;   // they've been past the end: back with a bounce
-			static float last = -1.0f;
-			if (std::exchange(last, all) != all && all <= view) {
-				g_scroll = g_scrollTo = least;
-				springs = false;
-			}
+			// from the first at the left end to the last at the right one, and no further; in the middle when they all fit
+			const float all = at.back() - gap, least = std::min(0.0f, (all - view) * 0.5f), most = all > view ? all - view : least;
+
 			// taken hold of and pulled along; let go of in mid-pull, it rolls on a bit
 			static bool  held = false, pulled = false;
 			static float from = 0.0f, was = 0.0f, speed = 0.0f;
 			ImVec2       mouse{};
 			GetMousePos(&mouse);
 			bool let = false;
-			if (IsMouseClicked(0) && Over(a_x0, a_y, a_x1, a_y + a_height)) {
+			if (IsMouseClicked(0) && all > view && Over(a_x0, a_y, a_x1, a_y + a_height)) {
 				held = true;
 				pulled = false;
 				from = was = mouse.x;
@@ -562,51 +555,25 @@ namespace pt::Hud
 				if (!IsMouseDown(0)) {
 					held = false;
 					let = pulled;
-					if (pulled) {
-						g_scrollTo -= speed * 9.0f;
-						springs = g_scrollTo < least || g_scrollTo > most;
-						rate = std::clamp(-speed / std::max(step, 0.002f), -2600.0f * g_k, 2600.0f * g_k);
-					}
+					g_scrollTo -= pulled ? speed * 9.0f : 0.0f;
 				} else if (pulled || std::abs(mouse.x - from) > 6.0f * g_k) {
 					pulled = true;
-					// (harder to pull the further past the end they are)
-					const float by = was - mouse.x, past = by < 0.0f ? least - g_scroll : g_scroll - most;
-					g_scrollTo = g_scroll = g_scroll + by * std::clamp(1.0f - past / give, 0.0f, 1.0f);
-					springs = false;
+					g_scrollTo = g_scroll = g_scroll - (mouse.x - was);
 					speed = speed * 0.6f + (mouse.x - was) * 0.4f;
 				}
 				was = mouse.x;
 			}
 			if (a_wheel && io && std::abs(io->MouseWheel) > 0.01f && std::abs(io->MouseWheel) < 50.0f) {
 				g_scrollTo -= io->MouseWheel * 330.0f * g_k;
-				if (g_scrollTo < least - 1.0f || g_scrollTo > most + 1.0f) {
-					// nothing more that way: a push against the end
-					rate = (springs ? rate : 0.0f) + (g_scrollTo < least ? -2400.0f : 2400.0f) * g_k;
-					springs = true;
-				}
 			}
-			if (std::exchange(g_centre, false) && a_now >= 0 && all > view) {
+			if (std::exchange(g_centre, false) && a_now >= 0) {
 				const auto i = static_cast<std::size_t>(a_now);
 				g_scrollTo = (at[i] + at[i + 1] - gap) * 0.5f - view * 0.5f;
 			}
-			if (!(held && pulled)) {
-				g_scrollTo = std::clamp(g_scrollTo, least, most);
-				if (springs) {
-					constexpr float kStiff = 20.0f, kDamp = 0.42f;  // (how quick, and how soon it's done bouncing)
-					for (float left = step; left > 0.0f; left -= 0.004f) {
-						const float dt = std::min(left, 0.004f);
-						rate += (kStiff * kStiff * (g_scrollTo - g_scroll) - 2.0f * kDamp * kStiff * rate) * dt;
-						g_scroll += rate * dt;
-					}
-					springs = std::abs(rate) > 4.0f || std::abs(g_scrollTo - g_scroll) > 0.5f;
-				} else {
-					g_scroll += (g_scrollTo - g_scroll) * std::min(1.0f, step * 14.0f);
-				}
-			}
-			if (const float in = std::clamp(g_scroll, least - give, most + give); in != g_scroll) {
-				g_scroll = in;
-				rate = 0.0f;
-			}
+			g_scrollTo = std::clamp(g_scrollTo, least, most);
+			const float step = io ? std::clamp(io->DeltaTime, 0.0f, 0.1f) : 0.016f;
+			g_scroll += (g_scrollTo - g_scroll) * std::min(1.0f, step * 14.0f);
+			g_scroll = std::clamp(g_scroll, least, most);
 
 			pulled &= held;
 			const float           start = a_x0 - g_scroll;
