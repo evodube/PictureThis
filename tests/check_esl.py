@@ -20,9 +20,12 @@ acti = {f: r for f, r in R.items() if r[0] == "ACTI"}; cobj = [r for r in R.valu
 assert len(acti) == len(cobj) == 76 and len({r[1]["MODL"].lower() for r in acti.values()}) == 76
 assert all(0x1000800 <= f <= 0x1000832 or 0x1000890 <= f <= 0x10008CF for f in acti)  # (src/Forms.h IsBlank)
 assert all(struct.unpack("<I", r[1]["PTRN"])[0] in (0x97648, 0x97649) or R[struct.unpack("<I", r[1]["PTRN"])[0]][0] == "TRNS" for r in R.values() if "PTRN" in r[1])
-for r in R.values():  # the clean ones have a painting of the game's on them: swapped for an empty canvas
+for r in R.values():  # the clean ones have a painting of the game's on them: swapped for an empty white canvas
     if "MODL" in r[1] and not r[1]["MODL"].startswith(b"PictureThis"):
-        assert (r[1].get("MODS") == struct.pack("<I", 0x1A71C0)) == (b"prewar" in r[1]["MODL"].lower()), r[1]["MODL"]
+        assert (r[1].get("MODS") == struct.pack("<I", 0x1000960)) == (b"prewar" in r[1]["MODL"].lower()), r[1]["MODL"]
+white = R[0x1000960]; assert white[0] == "MSWP" and white[1]["BNAM"] == b"SetDressing\\PaintingsGeneric\\PaintingGeneric01prewar.BGSM\0"
+material = os.path.join(nifcheck.FOLDER, "..", "..", "Materials", white[1]["SNAM"][:-1].decode().replace("\\", "/"))
+assert b"PictureThis/WhiteCanvas_d.dds\0" in open(material, "rb").read() and os.path.exists(os.path.join(nifcheck.FOLDER, "..", "..", "Textures", "PictureThis", "WhiteCanvas_d.dds"))
 own = {r[1]["MODL"][:-1].decode(): struct.unpack("<6h", r[1]["OBND"]) for f, r in acti.items() if f >= 0x1000890}
 assert {m.split("\\")[1] for m in own} == {f for f in os.listdir(nifcheck.FOLDER)} and len(own) == 25
 for m, obnd in own.items():  # our models: the bounds are right, and the canvas is there, the right way round and in front

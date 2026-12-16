@@ -1,5 +1,7 @@
 #include "Gallery.h"
 
+#include "Forms.h"
+
 #include "Lang.h"
 #include "Settings.h"
 #include "Tasks.h"
@@ -42,14 +44,20 @@ namespace pt
 
 		std::string NameOf(const std::wstring& a_picture) { return Narrow(std::filesystem::path(a_picture).filename().wstring()); }
 
+		// (the game's thread)
+		bool White(const Hung& a_hung)
+		{
+			return a_hung.cloth == Cloth::kWhite || (a_hung.cloth == Cloth::kBuilt && forms::IsClean(RE::TESForm::GetFormByID(a_hung.base)));
+		}
+
 		std::string KeyOf(const Hung& a_hung, const canvas::Found& a_found)
 		{
 			if (a_hung.picture.empty()) {
-				return std::format("white|{}", a_found.srgb ? 1 : 0);  // (one does for them all)
+				return std::format("plain|{}|{}", White(a_hung) ? 1 : 0, a_found.srgb ? 1 : 0);  // (one does for them all)
 			}
 			return std::format("{}|{}|{}|{:.3f}|{}|{}|{}|{}|{}|{}|{}", Narrow(LowerW(a_hung.picture)), static_cast<int>(a_hung.fit), a_hung.turn,
 				a_found.shape.aspect, a_found.shape.sideways ? 1 : 0, a_found.srgb ? 1 : 0, a_hung.nudge.x, a_hung.nudge.y, a_hung.nudge.zoom,
-				bake::PixelsFor(a_found.shape.units, Settings::Get().maxSize), a_hung.white ? 1 : 0);
+				bake::PixelsFor(a_found.shape.units, Settings::Get().maxSize), White(a_hung) ? 1 : 0);
 		}
 	}
 
@@ -117,7 +125,7 @@ namespace pt
 				Call(ref, h.name.c_str());
 			}
 			auto& l = live->second;
-			if (!h.picture.empty() || h.white) {
+			if (!h.picture.empty() || h.cloth != Cloth::kBuilt) {
 				Step(l.canvas, ref, h, l);
 			}
 			if (h.frame) {
@@ -340,8 +348,8 @@ namespace pt
 		{
 			std::scoped_lock lock(_lock);
 			auto&            h = _hung[a_ref];
-			h.white = a_white;
 			h.base = BaseOf(ref);
+			h.cloth = a_white == forms::IsClean(ref->GetObjectReference()) ? Cloth::kBuilt : a_white ? Cloth::kWhite : Cloth::kOld;
 			bare = h.picture.empty();
 			if (h.Nothing()) {
 				_hung.erase(a_ref);
@@ -533,7 +541,7 @@ namespace pt
 		if (!made) {
 			return free;
 		}
-		_jobs.push_back([this, free, made, hung = a_hung, shape = a_found.shape, size = bake::PixelsFor(a_found.shape.units, Settings::Get().maxSize)]() {
+		_jobs.push_back([this, free, made, hung = a_hung, shape = a_found.shape, white = White(a_hung), size = bake::PixelsFor(a_found.shape.units, Settings::Get().maxSize)]() {
 			{
 				std::scoped_lock lock2(_lock);
 				if (_slots[free].made != made || _slots[free].state != State::kMaking) {
@@ -541,7 +549,7 @@ namespace pt
 				}
 			}
 			if (hung.picture.empty()) {
-				auto             plain = bake::White();
+				auto             plain = bake::Plain(white);
 				std::scoped_lock lock2(_lock);
 				if (auto& slot = _slots[free]; slot.made == made && slot.state == State::kMaking) {
 					slot.state = State::kMade;
@@ -552,7 +560,7 @@ namespace pt
 			bake::Texture tex;
 			std::string   error;
 			const auto    picture = files::Follow(hung.picture);
-			const bool    ok = !picture.empty() && files::Make(picture, shape.aspect, hung.fit, hung.turn, shape.sideways, size, hung.nudge, hung.white, tex, error);
+			const bool    ok = !picture.empty() && files::Make(picture, shape.aspect, hung.fit, hung.turn, shape.sideways, size, hung.nudge, white, tex, error);
 			bool          tell = false;
 			{
 				std::scoped_lock lock2(_lock);
@@ -633,7 +641,7 @@ namespace pt
 			a_intfc->WriteRecordData(h.nudge.x);  // (since version 4)
 			a_intfc->WriteRecordData(h.nudge.y);
 			a_intfc->WriteRecordData(h.nudge.zoom);
-			a_intfc->WriteRecordData(static_cast<std::uint8_t>(h.white));  // (since version 5)
+			a_intfc->WriteRecordData(std::to_underlying(h.cloth));  // (since version 5)
 		}
 		log::info("saved {} pictures", _hung.size());
 	}
@@ -679,8 +687,8 @@ namespace pt
 					}
 					nudge.zoom = std::clamp<std::uint16_t>(nudge.zoom, 100, bake::kMostZoom);
 				}
-				std::uint8_t white = 0;
-				if (version > 4 && a_intfc->ReadRecordData(white) != sizeof(white)) {
+				std::uint8_t cloth = 0;
+				if (version > 4 && a_intfc->ReadRecordData(cloth) != sizeof(cloth)) {
 					break;
 				}
 				const auto now = a_intfc->ResolveFormID(id);
@@ -688,8 +696,8 @@ namespace pt
 				if (frame >= frames::kCount) {
 					frame = 0;
 				}
-				if (now && nowBase && (frame || !name.empty() || !called.empty() || white)) {
-					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), frame, *nowBase, std::move(called), nudge, white != 0 };
+				if (now && nowBase && (frame || !name.empty() || !called.empty() || cloth)) {
+					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), frame, *nowBase, std::move(called), nudge, static_cast<Cloth>(std::min<std::uint8_t>(cloth, 2)) };
 				}
 			}
 		}

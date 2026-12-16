@@ -15,10 +15,11 @@ Form IDs (src/Forms.h expects the lists and keywords; never renumber a blank, th
     xx0008D0+  COBJ their recipes, the same order
     xx000910+  KYWD their menus; xx000918+ ARTO those menus' pictures
     xx000920+  TRNS how each is framed in the menu's preview, the same order
+    xx000960   MSWP PictureThisWhiteCanvas: see WHITE_CANVAS
 
 BLANKS' models are Fallout4.esm's own. The dirty ones are a frame and an empty canvas that the game puts its pictures on with
-a swap: without one they're blank. The clean ones have a painting on them already, and get the game's own swap to an empty
-canvas (EMPTY_CANVAS). Bounds and preview framing are the vanilla records' own.
+a swap: without one they're blank. The clean ones have a painting on them already, and get a swap to an empty white
+canvas (WHITE_CANVAS). Bounds and preview framing are the vanilla records' own.
 MORE's are in Meshes\\PictureThis (tools/make_nif.py).
 """
 
@@ -29,7 +30,7 @@ RECORD_VERSION = 131
 FLAG_MASTER, FLAG_LIGHT = 0x1, 0x200
 OWN = 0x01000000  # (one master)
 MUSEUM, HOUSE, RUIN = "SetDressing\\ConcMuseum\\", "SetDressing\\PlayerHouse\\", "SetDressing\\PlayerHouse_Ruin\\"
-EMPTY_CANVAS = 0x001A71C0  # MSWP PaintingGenPrewar01To40: PaintingGeneric01prewar to PrewarPaintingCanvas01
+WHITE_CANVAS = 0x960  # (as the game's PaintingGenPrewar01To40, 1A71C0, which is to its own empty canvas)
 SMALL_PREVIEW, WIDE_PREVIEW = 0x00097648, 0x00097649  # TRNS of the vanilla build menu's paintings
 
 SQUARE, LANDSCAPE, PORTRAIT, CANVAS, OTHER = range(5)
@@ -162,7 +163,7 @@ def preview(half_width):
 
 
 def swap(b):
-    return sub(b"MODS", u32(EMPTY_CANVAS)) if b[2] else b""
+    return sub(b"MODS", u32(OWN | WHITE_CANVAS)) if b[2] else b""
 
 
 def blank(i, b):
@@ -242,11 +243,14 @@ def build():
         arts.append(art(OWN | picture, f"PictureThisMenu{editor_id}Art", OWN | keyword, of(keyword)))
     lists = [record(b"FLST", OWN | 0x885, sub(b"EDID", zs("PictureThisMenuList"))
                     + b"".join(sub(b"LNAM", u32(OWN | k)) for k in [0x880] + [m[2] for m in MENUS]))]
-    groups = [(b"KYWD", keywords), (b"TRNS", [framing(i, m) for i, m in enumerate(MORE) if m]),
+    white = record(b"MSWP", OWN | WHITE_CANVAS, sub(b"EDID", zs("PictureThisWhiteCanvas"))
+                   + sub(b"BNAM", zs("SetDressing\\PaintingsGeneric\\PaintingGeneric01prewar.BGSM"))
+                   + sub(b"SNAM", zs("PictureThis\\WhiteCanvas.BGSM")))
+    groups = [(b"KYWD", keywords), (b"MSWP", [white]), (b"TRNS", [framing(i, m) for i, m in enumerate(MORE) if m]),
               (b"ACTI", [blank(i, b) for i, b in enumerate(BLANKS)] + [more_blank(i, m) for i, m in enumerate(MORE) if m]), (b"FLST", lists),
               (b"ARTO", arts), (b"COBJ", [recipe(i, b) for i, b in enumerate(BLANKS)] + [more_recipe(i, m) for i, m in enumerate(MORE) if m])]
     count = sum(len(r) for _, r in groups) + len(groups)
-    header = record(b"TES4", 0, sub(b"HEDR", struct.pack("<fiI", 1.0, count, 0x960)) + sub(b"CNAM", zs("evodube"))
+    header = record(b"TES4", 0, sub(b"HEDR", struct.pack("<fiI", 1.0, count, 0x961)) + sub(b"CNAM", zs("evodube"))
                     + sub(b"SNAM", zs("Picture This: put your own pictures on paintings in your settlements"))
                     + sub(b"MAST", zs("Fallout4.esm")) + sub(b"DATA", bytes(8)), FLAG_MASTER | FLAG_LIGHT)
     return header + b"".join(group(s, r) for s, r in groups)

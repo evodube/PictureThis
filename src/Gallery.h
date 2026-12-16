@@ -11,6 +11,13 @@
 // held while calling into the game.
 namespace pt
 {
+	enum class Cloth : std::uint8_t
+	{
+		kBuilt,  // as it was built: the clean frames' is white
+		kWhite,
+		kOld  // the game's old canvas, on one that's white
+	};
+
 	struct Hung
 	{
 		std::wstring picture;    // empty: only its frame, canvas or name's been changed
@@ -21,9 +28,9 @@ namespace pt
 		std::string   name{};     // what the player calls it. Empty: what it's called in the build menu
 		bake::Nudge   nudge{};    // where on the canvas the picture is
 
-		bool          white{ false };  // a white canvas, not the game's: bare, or wherever it shows round the picture or through it
+		Cloth         cloth{ Cloth::kBuilt };  // the canvas itself: bare, or wherever it shows round the picture or through it
 
-		[[nodiscard]] bool Nothing() const { return picture.empty() && !frame && name.empty() && !white; }
+		[[nodiscard]] bool Nothing() const { return picture.empty() && !frame && name.empty() && cloth == Cloth::kBuilt; }
 	};
 
 	class Gallery

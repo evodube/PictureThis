@@ -23,6 +23,20 @@ namespace pt::forms
 		return (id >= kFirstBlank && id <= kLastBlank) || (id >= kFirstOwn && id <= kLastOwn);
 	}
 
+	// one of the clean frames (Square (Clean), Desk Frame 1 (Clean)...): its canvas is white as built
+	[[nodiscard]] inline bool IsClean(const RE::TESForm* a_base)
+	{
+		const auto* file = a_base ? a_base->GetFile(0) : nullptr;
+		const auto* model = file && file->GetFilename() == kPlugin ? a_base->As<RE::TESModel>() : nullptr;
+		const char* path = model ? model->GetModel() : nullptr;
+		if (!path) {
+			return false;
+		}
+		std::string name = path;
+		std::ranges::transform(name, name.begin(), [](unsigned char a_c) { return static_cast<char>(std::tolower(a_c)); });
+		return name.ends_with("prewar.nif") || name.ends_with("clean.nif");
+	}
+
 	// How big it is, in percent
 	inline constexpr int kSmallest = 25, kBiggest = 400, kSizeStep = 5;
 

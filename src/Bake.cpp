@@ -241,9 +241,9 @@ namespace pt::bake
 		return out;
 	}
 
-	Texture White()
+	Texture Plain(bool a_white)
 	{
-		return Make(Blank(64, 64), 1.0f, Fit::kFill, 0, false, 64, {}, true);  // (see-through: white shows)
+		return Make(Blank(64, 64), 1.0f, Fit::kFill, 0, false, 64, {}, a_white);  // (see-through: the canvas shows)
 	}
 
 	Texture Make(Image a_img, float a_aspect, Fit a_fit, int a_quarters, bool a_sideways, int a_long, const Nudge& a_nudge, bool a_white)

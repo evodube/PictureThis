@@ -102,9 +102,10 @@ int main()
 		CHECK(round.px[(3 * 100 + 50) * 4] == 246 && round.px[(3 * 100 + 50) * 4 + 2] == 244);
 		const auto moved = bake::Place(Corners(400, 100), 100, 100, Fit::kWhole, Nudge{ 0, -100, 100 }, true);
 		CHECK(moved.px[(60 * 100 + 10) * 4] == 246);
-		const auto white = bake::White();
+		const auto white = bake::Plain(true);
 		CHECK(white.w == 64 && white.h == 64 && white.mips > 1);
 		CHECK(white.data.size() > 8 && white.data[0] == 0xBE && white.data[1] == 0xF7);  // (565)
+		CHECK(bake::Plain(false).data[0] != 0xBE);
 	}
 
 	// see-through parts show canvas

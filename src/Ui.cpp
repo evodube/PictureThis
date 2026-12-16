@@ -20,6 +20,7 @@ namespace pt::Ui
 		MENU_WINDOW                g_window{ nullptr };
 		std::atomic<std::uint32_t> g_target{ 0 };
 		std::atomic<bool>          g_framed{ false };   // the target's frame can have another finish
+		std::atomic<bool>          g_clean{ false };    // ...and its canvas is white as built
 		std::atomic<int>           g_size{ 0 };         // the target's, in percent; 0: not one of ours, its size isn't ours to change
 		std::atomic<bool>          g_shift{ false };    // Shift's held in build mode: the wheel makes a blank bigger or smaller
 		std::atomic<DWORD>         g_pressed{ 0 };      // when the game's Activate was pressed, until it's been seen to
@@ -388,7 +389,7 @@ namespace pt::Ui
 				}
 				EndDisabled();
 				SameLine();
-				bool white = now && now->white;
+				bool white = now && now->cloth != Cloth::kBuilt ? now->cloth == Cloth::kWhite : g_clean.load();
 				if (Checkbox(T("picture.white"), &white)) {
 					OnGame([target, white]() { Gallery::Get().SetCanvas(target, white); });
 				}
@@ -689,6 +690,7 @@ namespace pt::Ui
 		}
 		g_target = a_painting->GetFormID();
 		g_framed = Gallery::Get().HasFrame(g_target);
+		g_clean = forms::IsClean(a_painting->GetObjectReference());
 		g_size = forms::IsBlank(a_painting) ? forms::SizeOf(a_painting) : 0;
 		const float aspect = Gallery::Get().Aspect(g_target);
 		g_fits = look::ShapeOf(aspect);

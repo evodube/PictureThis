@@ -30,6 +30,7 @@ HAVOK = 69.99125  # game units to one of Havok's
 CANVAS = b"Materials\\SetDressing\\PaintingsGeneric\\PaintingGeneric_CanvasSwap.BGSM"
 PAPER = b"Materials\\PictureThis\\Poster.BGSM"  # the canvas without its weave
 LIT = b"Materials\\PictureThis\\LitPoster.BGSM"
+WHITE = b"Materials\\PictureThis\\WhiteCanvas.BGSM"  # the clean ones' (the plugin swaps the game's to it too)
 NAME = b"PictureThisCanvas:0"
 half = lambda v: struct.pack("<e", v)
 
@@ -325,7 +326,7 @@ def main():
         place(made[name], y=-5.3)
     for i in (1, 2, 3):
         made[f"DeskFrame{i}Clean"] = nif = load(src, f"pictureframedesktop0{i}")
-        to_canvas(nif, shape(nif, f"PictureFrameDesktop0{i}:29"), CANVAS.replace(b"CanvasSwap", b"CanvasSwapPrewar"))
+        to_canvas(nif, shape(nif, f"PictureFrameDesktop0{i}:29"), WHITE)
         still = [next(b for b in nif.b if b[0] == kind)[1] for kind in ("bhkPhysicsSystem", "BSXFlags")]
         made[f"DeskFrame{i}Dirty"] = dirty = load(src, f"pictureframedesktop0{i}dirty")
         to_canvas(dirty, shape(dirty, f"PictureFrameDesktop0{i}dirty:1"))
@@ -345,12 +346,18 @@ def main():
     flat_normal, black = b"Shared/FlatFlat_n.dds", b"Shared/Black01_d.dds"
     posters, canvas = b"SetDressing/Signage/AdvertsPosters01", b"SetDressing/PaintingCanvas01"
     for name, model, swaps in (("Poster", "paintinggeneric_canvasswap", [(canvas + b"_n.dds", flat_normal)]),
+                               ("WhiteCanvas", "paintinggeneric_canvasswapprewar", [(b"SetDressing/PrewarPaintingCanvas01_d.dds", b"PictureThis/WhiteCanvas_d.dds")]),
                                ("LitPoster", "dlc05_glowposter01", [(posters + b"_d.dds", canvas + b"_d.dds"), (posters + b"_s.dds", black)])):
         with open(os.path.join(src, model + ".bgsm"), "rb") as f:
             data = material(f.read(), swaps)
         with open(os.path.join(materials, name + ".BGSM"), "wb") as f:
             f.write(data)
-    print("made", len(made), "models, 2 materials")
+    textures = os.path.join(out, "Textures", "PictureThis")
+    os.makedirs(textures, exist_ok=True)
+    with open(os.path.join(textures, "WhiteCanvas_d.dds"), "wb") as f:  # 16x16, the white of src/Bake.cpp
+        f.write(b"DDS " + struct.pack("<31I", 124, 0x100F, 16, 16, 64, 0, 1, *[0] * 11, 32, 0x41, 0, 32, 0xFF0000, 0xFF00, 0xFF,
+                                      0xFF000000, 0x1000, 0, 0, 0, 0) + bytes([244, 246, 246, 255]) * 256)
+    print("made", len(made), "models, 3 materials, 1 texture")
 
 
 if __name__ == "__main__":

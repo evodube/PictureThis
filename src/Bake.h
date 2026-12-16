@@ -69,8 +69,8 @@ namespace pt::bake
 	// The lot. a_aspect: the canvas's width / height as someone looking at it sees it. a_sideways: see Transpose.
 	[[nodiscard]] Texture Make(Image a_img, float a_aspect, Fit a_fit, int a_quarters, bool a_sideways, int a_long, const Nudge& a_nudge = {}, bool a_white = false);
 
-	// A canvas with nothing on it but white
-	[[nodiscard]] Texture White();
+	// A canvas with nothing on it
+	[[nodiscard]] Texture Plain(bool a_white);
 
 	// A finished .dds (DXT1 with its mips): the frames' finishes. False if it's anything else.
 	[[nodiscard]] bool ReadDds(const std::vector<std::uint8_t>& a_bytes, Texture& a_tex);
