@@ -6,6 +6,7 @@ namespace pt::forms
 	inline constexpr auto          kPlugin = "PictureThis.esl"sv;
 	inline constexpr std::uint32_t kFirstBlank = 0x800, kLastBlank = 0x832;  // the game's models
 	inline constexpr std::uint32_t kFirstOwn = 0x890, kLastOwn = 0x8CF;      // our own
+	inline constexpr std::uint32_t kCleanCanvas[2] = { 0x8AC, 0x8AD };       // ...Canvas 1 and 2 (Clean): the game's models, but white
 	inline constexpr std::uint32_t kMenuList = 0x885;
 	inline constexpr std::uint32_t kLitMenu = 0x911;  // KYWD: the lit posters, Contraptions' frames
 	inline constexpr auto          kContraptions = "DLCworkshop02.esm"sv;
@@ -24,13 +25,16 @@ namespace pt::forms
 	}
 
 	// one of the clean frames (Square (Clean), Desk Frame 1 (Clean)...): its canvas is white as built
-	[[nodiscard]] inline bool IsClean(const RE::TESForm* a_base)
+	[[nodiscard]] inline bool IsClean(RE::TESForm* a_base)
 	{
 		const auto* file = a_base ? a_base->GetFile(0) : nullptr;
-		const auto* model = file && file->GetFilename() == kPlugin ? a_base->As<RE::TESModel>() : nullptr;
+		auto*       model = file && file->GetFilename() == kPlugin ? a_base->As<RE::TESModel>() : nullptr;
 		const char* path = model ? model->GetModel() : nullptr;
 		if (!path) {
 			return false;
+		}
+		if (std::ranges::find(kCleanCanvas, a_base->GetLocalFormID()) != std::end(kCleanCanvas)) {
+			return true;
 		}
 		std::string name = path;
 		std::ranges::transform(name, name.begin(), [](unsigned char a_c) { return static_cast<char>(std::tolower(a_c)); });

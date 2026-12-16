@@ -109,10 +109,20 @@ namespace pt
 			canvas::Found   found;       // measured, waiting for its texture
 		};
 
+		// the rest of what's canvas, in another colour than it was built in
+		struct Cover
+		{
+			int                          want{ 0 };  // which cloth, and whether the front's bare; 0: as built
+			int                          slot{ -1 };
+			std::vector<canvas::Found>   found;  // waiting for their colour
+			std::vector<canvas::Binding> bindings;
+		};
+
 		struct Live
 		{
 			RE::NiPointer<RE::NiAVObject> root;
 			Part                          canvas, frame;
+			Cover                         cover;
 		};
 
 		struct Mini
@@ -128,7 +138,10 @@ namespace pt
 		int  Claim(const std::string& a_key, bool a_srgb, const std::wstring& a_picture, std::uint32_t& a_made);  // (_lock held) a slot, or -1
 		int  Take(const Hung& a_hung, const canvas::Found& a_found);          // the picture's
 		int  TakeFrame(const std::string& a_file, const canvas::Found& a_found);
+		int  TakePlain(bool a_white, bool a_srgb);  // a canvas with nothing on it
+		void StepCover(Live& a_live, RE::TESObjectREFR* a_ref, const Hung& a_hung);
 		void Clear(Part& a_part);
+		void Clear(Cover& a_cover);
 		void Release(int& a_slot);
 		void Renew(std::uint32_t a_ref, const std::function<void(Hung&)>& a_change);  // the same picture, shown another way
 		void Drop(std::map<std::uint32_t, Live>::iterator a_it);

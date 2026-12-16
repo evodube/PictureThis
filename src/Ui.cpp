@@ -357,7 +357,7 @@ namespace pt::Ui
 					Dim(all->size() == 1 ? T("window.count.one") : F("window.count.other", { { "n", std::to_string(all->size()) } }).c_str());
 				}
 
-				const float bottom = GetFrameHeightWithSpacing() * 4.0f + 6.0f;
+				const float bottom = GetFrameHeightWithSpacing() * 5.0f + 6.0f;
 				if (!all || all->empty()) {
 					if (BeginChild("##none", { 0.0f, -bottom }, ImGuiChildFlags_Border)) {
 						if (all) {
@@ -388,12 +388,16 @@ namespace pt::Ui
 					call();
 				}
 				EndDisabled();
-				SameLine();
-				bool white = now && now->cloth != Cloth::kBuilt ? now->cloth == Cloth::kWhite : g_clean.load();
-				if (Checkbox(T("picture.white"), &white)) {
-					OnGame([target, white]() { Gallery::Get().SetCanvas(target, white); });
+
+				Say(T("picture.canvas"));
+				const bool white = now && now->cloth != Cloth::kBuilt ? now->cloth == Cloth::kWhite : g_clean.load();
+				for (const bool clean : { false, true }) {
+					SameLine();
+					if (RadioButton(T(clean ? "picture.canvas.clean" : "picture.canvas.dirty"), white == clean) && white != clean) {
+						OnGame([target, clean]() { Gallery::Get().SetCanvas(target, clean); });
+					}
+					Tip(T("picture.canvas.tip"));
 				}
-				Tip(T("picture.white.tip"));
 
 				const bool framed = g_framed;
 				BeginDisabled(!framed);

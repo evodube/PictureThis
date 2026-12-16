@@ -52,9 +52,6 @@ namespace pt
 
 		std::string KeyOf(const Hung& a_hung, const canvas::Found& a_found)
 		{
-			if (a_hung.picture.empty()) {
-				return std::format("plain|{}|{}", White(a_hung) ? 1 : 0, a_found.srgb ? 1 : 0);  // (one does for them all)
-			}
 			return std::format("{}|{}|{}|{:.3f}|{}|{}|{}|{}|{}|{}|{}", Narrow(LowerW(a_hung.picture)), static_cast<int>(a_hung.fit), a_hung.turn,
 				a_found.shape.aspect, a_found.shape.sideways ? 1 : 0, a_found.srgb ? 1 : 0, a_hung.nudge.x, a_hung.nudge.y, a_hung.nudge.zoom,
 				bake::PixelsFor(a_found.shape.units, Settings::Get().maxSize), White(a_hung) ? 1 : 0);
@@ -112,7 +109,8 @@ namespace pt
 			if (live != _live.end()) {
 				auto& l = live->second;
 				if (l.root.get() != ref->Get3D() || (l.canvas.binding.bound && !canvas::Intact(l.canvas.binding, ref)) ||
-					(l.frame.binding.bound && !canvas::Intact(l.frame.binding, ref))) {
+					(l.frame.binding.bound && !canvas::Intact(l.frame.binding, ref)) ||
+					std::ranges::any_of(l.cover.bindings, [&](const canvas::Binding& a_b) { return !canvas::Intact(a_b, ref); })) {
 					Drop(live);  // loaded again, or moved in build mode: measured afresh
 					live = _live.end();
 				}
@@ -125,7 +123,8 @@ namespace pt
 				Call(ref, h.name.c_str());
 			}
 			auto& l = live->second;
-			if (!h.picture.empty() || h.cloth != Cloth::kBuilt) {
+			StepCover(l, ref, h);
+			if (!h.picture.empty()) {
 				Step(l.canvas, ref, h, l);
 			}
 			if (h.frame) {
@@ -145,6 +144,49 @@ namespace pt
 				_hung.erase(id);
 			}
 			++_edits;
+		}
+	}
+
+	void Gallery::StepCover(Live& a_live, RE::TESObjectREFR* a_ref, const Hung& a_hung)
+	{
+		auto&      c = a_live.cover;
+		const bool bare = a_hung.picture.empty();
+		const int  want = a_hung.cloth == Cloth::kBuilt ? 0 : std::to_underlying(a_hung.cloth) * 2 + (bare ? 1 : 0);
+		if (c.want != want) {
+			Clear(c);
+			c.want = want;
+			if (want) {
+				c.found = canvas::Cloths(a_ref, a_live.frame.binding.geometry.get(), bare);
+			}
+		}
+		if (c.found.empty()) {
+			return;  // nothing to do, or done
+		}
+		if (c.slot < 0) {
+			const auto time = ::GetTickCount64();
+			if (time < _fullUntil) {
+				return;
+			}
+			c.slot = TakePlain(White(a_hung), c.found.front().srgb);
+			if (c.slot < 0) {
+				_fullUntil = time + 2000;
+				return;
+			}
+		}
+		State state;
+		{
+			std::scoped_lock lock(_lock);
+			state = _slots[c.slot].state;
+		}
+		if (state == State::kShown) {
+			for (const auto& found : c.found) {
+				canvas::Binding binding;
+				canvas::Bind(binding, found, canvas::SlotTexture(c.slot).get());
+				if (binding.bound) {
+					c.bindings.push_back(std::move(binding));
+				}
+			}
+			c.found.clear();
 		}
 	}
 
@@ -360,9 +402,6 @@ namespace pt
 			Renew(a_ref, [](Hung&) {});
 			return;
 		}
-		if (auto it = _live.find(a_ref); it != _live.end()) {
-			Clear(it->second.canvas);
-		}
 		Update();
 	}
 
@@ -471,6 +510,7 @@ namespace pt
 	{
 		Clear(a_it->second.canvas);
 		Clear(a_it->second.frame);
+		Clear(a_it->second.cover);
 		_live.erase(a_it);
 	}
 
@@ -532,6 +572,26 @@ namespace pt
 		return free;
 	}
 
+	int Gallery::TakePlain(bool a_white, bool a_srgb)
+	{
+		Start();
+		std::scoped_lock lock(_lock);
+		std::uint32_t    made = 0;
+		const int        free = Claim(std::format("plain|{}|{}", a_white ? 1 : 0, a_srgb ? 1 : 0), a_srgb, {}, made);  // (one does for them all)
+		if (made) {
+			_jobs.push_back([this, free, made, a_white]() {
+				auto             plain = bake::Plain(a_white);
+				std::scoped_lock lock2(_lock);
+				if (auto& slot = _slots[free]; slot.made == made && slot.state == State::kMaking) {
+					slot.state = State::kMade;
+					slot.pixels = std::move(plain);
+				}
+			});
+			_wake.notify_one();
+		}
+		return free;
+	}
+
 	int Gallery::Take(const Hung& a_hung, const canvas::Found& a_found)
 	{
 		Start();
@@ -547,15 +607,6 @@ namespace pt
 				if (_slots[free].made != made || _slots[free].state != State::kMaking) {
 					return;  // (not wanted any more: another nudge came after it)
 				}
-			}
-			if (hung.picture.empty()) {
-				auto             plain = bake::Plain(white);
-				std::scoped_lock lock2(_lock);
-				if (auto& slot = _slots[free]; slot.made == made && slot.state == State::kMaking) {
-					slot.state = State::kMade;
-					slot.pixels = std::move(plain);
-				}
-				return;
 			}
 			bake::Texture tex;
 			std::string   error;
@@ -597,6 +648,15 @@ namespace pt
 		Release(a_part.slot);
 		Release(a_part.next);
 		a_part = {};
+	}
+
+	void Gallery::Clear(Cover& a_cover)
+	{
+		for (auto& binding : a_cover.bindings) {
+			canvas::Unbind(binding);
+		}
+		Release(a_cover.slot);
+		a_cover = {};
 	}
 
 	void Gallery::Release(int& a_slot)

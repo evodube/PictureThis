@@ -48,6 +48,9 @@ namespace pt::canvas
 	// its canvas, if it's loaded (main thread). a_not: the frame, when that has a texture of ours on it already
 	[[nodiscard]] std::optional<Found> Find(RE::TESObjectREFR* a_ref, const RE::BSGeometry* a_not = nullptr);
 
+	// everything on it that's canvas: the back of it, the sides of one without a frame, and the front too if that's bare
+	[[nodiscard]] std::vector<Found> Cloths(RE::TESObjectREFR* a_ref, const RE::BSGeometry* a_frame, bool a_front);
+
 	// its frame, if it's one there are other finishes for, and which of the game's textures that has
 	[[nodiscard]] std::optional<Found> FindFrame(RE::TESObjectREFR* a_ref, frames::Kind& a_kind);
 

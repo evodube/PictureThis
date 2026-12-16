@@ -31,6 +31,8 @@ FLAG_MASTER, FLAG_LIGHT = 0x1, 0x200
 OWN = 0x01000000  # (one master)
 MUSEUM, HOUSE, RUIN = "SetDressing\\ConcMuseum\\", "SetDressing\\PlayerHouse\\", "SetDressing\\PlayerHouse_Ruin\\"
 WHITE_CANVAS = 0x960  # (as the game's PaintingGenPrewar01To40, 1A71C0, which is to its own empty canvas)
+WHITENED = ["SetDressing\\PaintingsGeneric\\PaintingGeneric01prewar.BGSM", "prewarpaintingcanvas01.bgsm",  # a clean frame's painting; its back
+            "SetDressing\\PaintingsGeneric\\PaintingCanvasLtSwap.BGSM", "SetDressing\\PaintingsGeneric\\PaintingCanvasLt.BGSM"]  # a canvas's front; sides and back
 SMALL_PREVIEW, WIDE_PREVIEW = 0x00097648, 0x00097649  # TRNS of the vanilla build menu's paintings
 
 SQUARE, LANDSCAPE, PORTRAIT, CANVAS, OTHER = range(5)
@@ -43,7 +45,7 @@ MENUS = [("Square (Dirty)", "Square", 0x881, 0x887, SQUARE, False), ("Square (Cl
          ("Posters", "Posters", 0x910, 0x918, OTHER, None), ("Lit Posters", "LitPosters", 0x911, 0x919, OTHER, None),
          ("Photo Frames", "PhotoFrames", 0x912, 0x91A, OTHER, None),
          ("Signs and Billboards", "Signs", 0x913, 0x91B, OTHER, None)]
-POSTERS, LIT, PHOTOS, SIGNS, WIDE_DIRTY = 0x910, 0x911, 0x912, 0x913, 0x882
+POSTERS, LIT, PHOTOS, SIGNS, WIDE_DIRTY, CANVASES = 0x910, 0x911, 0x912, 0x913, 0x882, 0x884
 
 WOOD, STEEL, CLOTH, COPPER, GLASS = 0x0001FAC2, 0x0001FABD, 0x001223C7, 0x0001FA9C, 0x0001FAA4
 CAN_BE_POWERED, POWER_CONNECTION = 0x0003037E, 0x00054BA4
@@ -80,6 +82,9 @@ MORE = [
     (WIDE_DIRTY, "Giant Frame 1", "GiantPainting1", (-266, -8, -187, 266, 0, 188), [(WOOD, 10)], []),
     (WIDE_DIRTY, "Giant Frame 2", "GiantPainting2", (-274, -8, -153, 274, 0, 153), [(WOOD, 10)], []),
     (WIDE_DIRTY, "Giant Frame 3 (Torn)", "GiantPaintingTorn", (-266, -35, -187, 266, 0, 188), [(WOOD, 10)], []),
+    # the game's models, with the white canvas (src/Forms.h has their IDs)
+    (CANVASES, "Canvas 1 (Clean)", MUSEUM + "PictureAbstractRect01.nif", (-79, -5, -47, 79, 0, 47), [(WOOD, 5)], []),
+    (CANVASES, "Canvas 2 (Clean)", MUSEUM + "PictureAbstractSquare01.nif", (-47, -5, -47, 47, 0, 47), [(WOOD, 5)], []),
 ]
 MORE_ACTI, MORE_COBJ, MORE_TRNS = 0x890, 0x8D0, 0x920
 assert len(MORE) <= 64
@@ -130,7 +135,7 @@ def _menu(blanks):
         for n, pair in enumerate(order):
             for clean, i, _ in pair:
                 menus = [m[2] for m in MENUS if m[4] == shape and (m[5] is None or len(pair) == 1 or m[5] == clean)]
-                out[i] = (f"{'Canvas' if shape == CANVAS else 'Frame'} {n + 1}", n, menus)
+                out[i] = (f"Canvas {n + 1} (Dirty)" if shape == CANVAS else f"Frame {n + 1}", n, menus)
     return out
 
 
@@ -193,17 +198,27 @@ def framing(i, m):
                   + sub(b"DATA", struct.pack("<9f", 0, away * scale, -(z0 + z1) / 2 * scale, 6.2, 0, 0.5236, scale, -1, 1)))
 
 
+def theirs(m):
+    """one of the game's models, not ours"""
+    return m[2].endswith(".nif")
+
+
+def more_edid(m):
+    return edid(m[2]) + "Clean" if theirs(m) else m[2]
+
+
 def more_blank(i, m):
     _, name, model, bounds, _, keywords = m
     words = sub(b"KSIZ", u32(len(keywords))) + sub(b"KWDA", u32(*keywords)) if keywords else b""
-    return record(b"ACTI", OWN | MORE_ACTI + i, sub(b"EDID", zs("PictureThisBlank_" + model)) + sub(b"OBND", struct.pack("<6h", *bounds))
-                  + sub(b"PTRN", u32(OWN | MORE_TRNS + i)) + sub(b"FULL", zs(name)) + sub(b"MODL", zs(f"PictureThis\\{model}.nif")) + words
+    return record(b"ACTI", OWN | MORE_ACTI + i, sub(b"EDID", zs("PictureThisBlank_" + more_edid(m))) + sub(b"OBND", struct.pack("<6h", *bounds))
+                  + sub(b"PTRN", u32(preview(bounds[3]) if theirs(m) else OWN | MORE_TRNS + i)) + sub(b"FULL", zs(name))
+                  + (sub(b"MODL", zs(model)) + sub(b"MODS", u32(OWN | WHITE_CANVAS)) if theirs(m) else sub(b"MODL", zs(f"PictureThis\\{model}.nif"))) + words
                   + sub(b"ATTX", zs("Choose picture")) + sub(b"FNAM", struct.pack("<H", 0)))
 
 
 def more_recipe(i, m):
     before = sum(m[0] in menus for _, _, menus in MENU.values()) + sum(o is not None and o[0] == m[0] for o in MORE[:i])
-    return record(b"COBJ", OWN | MORE_COBJ + i, sub(b"EDID", zs("workshop_co_PictureThis_" + m[2]))
+    return record(b"COBJ", OWN | MORE_COBJ + i, sub(b"EDID", zs("workshop_co_PictureThis_" + more_edid(m)))
                   + sub(b"YNAM", u32(0x000196B6)) + sub(b"ZNAM", u32(0x000196BD))
                   + sub(b"FVPA", u32(*(v for part in m[4] for v in part))) + sub(b"DESC", zs(""))
                   + sub(b"CNAM", u32(OWN | MORE_ACTI + i)) + sub(b"BNAM", u32(0x0008280B))
@@ -244,9 +259,8 @@ def build():
     lists = [record(b"FLST", OWN | 0x885, sub(b"EDID", zs("PictureThisMenuList"))
                     + b"".join(sub(b"LNAM", u32(OWN | k)) for k in [0x880] + [m[2] for m in MENUS]))]
     white = record(b"MSWP", OWN | WHITE_CANVAS, sub(b"EDID", zs("PictureThisWhiteCanvas"))
-                   + sub(b"BNAM", zs("SetDressing\\PaintingsGeneric\\PaintingGeneric01prewar.BGSM"))
-                   + sub(b"SNAM", zs("PictureThis\\WhiteCanvas.BGSM")))
-    groups = [(b"KYWD", keywords), (b"MSWP", [white]), (b"TRNS", [framing(i, m) for i, m in enumerate(MORE) if m]),
+                   + b"".join(sub(b"BNAM", zs(was)) + sub(b"SNAM", zs("PictureThis\\WhiteCanvas.BGSM")) for was in WHITENED))
+    groups = [(b"KYWD", keywords), (b"MSWP", [white]), (b"TRNS", [framing(i, m) for i, m in enumerate(MORE) if m and not theirs(m)]),
               (b"ACTI", [blank(i, b) for i, b in enumerate(BLANKS)] + [more_blank(i, m) for i, m in enumerate(MORE) if m]), (b"FLST", lists),
               (b"ARTO", arts), (b"COBJ", [recipe(i, b) for i, b in enumerate(BLANKS)] + [more_recipe(i, m) for i, m in enumerate(MORE) if m])]
     count = sum(len(r) for _, r in groups) + len(groups)

@@ -396,6 +396,40 @@ namespace pt::canvas
 		return found;
 	}
 
+	std::vector<Found> Cloths(RE::TESObjectREFR* a_ref, const RE::BSGeometry* a_frame, bool a_front)
+	{
+		std::vector<Found> out;
+		auto*              root = a_ref ? a_ref->Get3D() : nullptr;
+		const auto         front = root ? Find(a_ref, a_frame) : std::nullopt;
+		if (!front) {
+			return out;
+		}
+		std::vector<RE::BSGeometry*> all;
+		Collect(root, all);
+		for (auto* geom : all) {
+			auto* mat = geom != a_frame ? LitMaterial(ShaderOf(geom)) : nullptr;
+			if (!mat || !mat->diffuseTexture) {
+				continue;
+			}
+			if (geom == front->geometry.get()) {
+				if (!a_front) {
+					continue;
+				}
+			} else {
+				const auto name = LowerA(std::string(mat->diffuseTexture->GetName()));
+				if (name.find("paintingcanvas") == std::string::npos && name.find("whitecanvas") == std::string::npos) {
+					continue;
+				}
+			}
+			Found found;  // (its texture as it lies: it's going to be one colour)
+			found.root.reset(root);
+			found.geometry.reset(geom);
+			found.srgb = IsSRGB(mat->diffuseTexture.get());
+			out.push_back(std::move(found));
+		}
+		return out;
+	}
+
 	std::optional<Found> FindFrame(RE::TESObjectREFR* a_ref, frames::Kind& a_kind)
 	{
 		auto* root = a_ref ? a_ref->Get3D() : nullptr;
