@@ -11,6 +11,7 @@
 #include "Sizes.h"
 #include "Tasks.h"
 #include "Text.h"
+#include "Walk.h"
 
 namespace pt::Hud
 {
@@ -83,13 +84,6 @@ namespace pt::Hud
 			g_dim = mix(0.40f, { 8.0f, 10.0f, 9.0f }, 255);
 			g_plate = mix(0.10f, { 2.0f, 4.0f, 3.0f }, 228);
 			g_ink = mix(0.06f, { 2.0f, 4.0f, 3.0f }, 255);
-		}
-
-		// as see-through as it's set to be
-		ImU32 Faded(ImU32 a_colour, int a_percent)
-		{
-			const auto alpha = static_cast<ImU32>(std::clamp(static_cast<int>(a_colour >> 24) * a_percent / 100, 0, 255));
-			return (a_colour & 0x00FFFFFF) | (alpha << 24);
 		}
 
 		ImU32 Black(int a_alpha) { return IM_COL32(2, 4, 3, a_alpha); }
@@ -678,7 +672,7 @@ namespace pt::Hud
 		Outline(at, screen);
 
 		// ------------------------------------------------ the controller: up and down the panel, the pictures below it
-		const int lines = g_options ? 5 : 7;
+		const int lines = g_options ? 3 : 7;
 		if (g_push[kDown]) {
 			g_row = g_row + 1 >= lines ? (g_options ? 0 : -1) : g_row + 1;
 		}
@@ -698,7 +692,7 @@ namespace pt::Hud
 		const auto  title = Upper(T("window.title"));
 		const auto  onIt = Fit(hung ? Narrow(std::filesystem::path(now->picture).filename().wstring())  : T("hud.nothing"), 21.0f, 420.0f * k);
 		const float plate = std::max(Width(title, 42.0f), Width(onIt, 21.0f)) + 40.0f * k;
-		Box(x0, y0, x0 + plate, y0 + 92.0f * k, Faded(g_plate, settings.topBack));
+		Box(x0, y0, x0 + plate, y0 + 92.0f * k, g_plate);
 		Box(x0, y0, x0 + plate, y0 + 3.0f * k, g_main);
 		Write(title, 42.0f, x0 + 20.0f * k, y0 + 34.0f * k, g_main);
 		Write(onIt, 21.0f, x0 + 20.0f * k, y0 + 70.0f * k, g_soft);
@@ -707,7 +701,7 @@ namespace pt::Hud
 		{
 			const float left = x1 - 448.0f * k, h = 54.0f * k;
 			float       y = y0 + 8.0f * k;
-			Box(left, y0, x1, y0 + h * 7 + 16.0f * k, Faded(g_plate, settings.topBack));
+			Box(left, y0, x1, y0 + h * 7 + 16.0f * k, g_plate);
 			g_line = g_options ? 1000 : 0;  // (the controller's in the other panel)
 			Box(left, y0, x1, y0 + 3.0f * k, g_main);
 			Box(left, y0 + h * 7 + 13.0f * k, x1, y0 + h * 7 + 16.0f * k, g_main);
@@ -845,21 +839,19 @@ namespace pt::Hud
 			const float h = 54.0f * k, head = 46.0f * k, w = 500.0f * k;
 			const float left = std::clamp(x0 + plate + 30.0f * k, at.x, std::max(at.x, at.x + screen.x * 0.5f - w * 0.5f)), right = left + w;
 			float       y = y0;
-			Box(left, y, right, y + head * 2 + h * 5 + 14.0f * k, g_ink);
-			Pen::AddRect(g_pen, { left, y }, { right, y + head * 2 + h * 5 + 14.0f * k }, g_main, 0.0f, 0, 3.0f * k);
+			Box(left, y, right, y + head * 2 + h * 3 + 14.0f * k, g_ink);
+			Pen::AddRect(g_pen, { left, y }, { right, y + head * 2 + h * 3 + 14.0f * k }, g_main, 0.0f, 0, 3.0f * k);
 			g_line = 0;
-			const auto half = [&](const char* a_title, const char* a_id, int& a_size, int& a_back) {
+			const auto half = [&](const char* a_title, const char* a_id, int& a_size) {
 				Write(Upper(T(a_title)), 21.0f, left + 18.0f * k, y + head * 0.58f, g_soft);
 				y += head;
 				PushID(a_id);
-				int by = Row("size", "hud.size", std::format("{}%", a_size), left, right, y, true, static_cast<float>(a_size - kLeastMenu) / (kMostMenu - kLeastMenu), 190.0f);
+				const int by = Row("size", "hud.size", std::format("{}%", a_size), left, right, y, true, static_cast<float>(a_size - kLeastMenu) / (kMostMenu - kLeastMenu), 190.0f);
 				a_size = std::clamp(a_size + by * 5, kLeastMenu, kMostMenu);
-				by = Row("back", "hud.back", std::format("{}%", a_back), left, right, y, true, static_cast<float>(a_back) / 100.0f, 190.0f);
-				a_back = std::clamp(a_back + by * 10, 0, 100);
 				PopID();
 			};
-			half("hud.top", "top", settings.topSize, settings.topBack);
-			half("hud.bottom", "bottom", settings.bottomSize, settings.bottomBack);
+			half("hud.top", "top", settings.topSize);
+			half("hud.bottom", "bottom", settings.bottomSize);
 			const bool mine = Picked();
 			bool       on = false;
 			const bool done = Hit("##done", left, y, right, y + h, &on) || (mine && g_push[kA]);
@@ -874,10 +866,9 @@ namespace pt::Hud
 
 		// ------------------------------------------------ the pictures, along the bottom
 		k = g_k = base * settings.bottomSize / 100.0f;
-		const int back = settings.bottomBack;
 		const float shade = y1 - 480.0f * k, solid = y1 - 366.0f * k;
-		Pen::AddRectFilledMultiColor(g_pen, { at.x, shade }, { at.x + screen.x, solid }, Black(0), Black(0), Faded(Black(216), back), Faded(Black(216), back));
-		Pen::AddRectFilledMultiColor(g_pen, { at.x, solid }, { at.x + screen.x, y1 }, Faded(Black(216), back), Faded(Black(216), back), Faded(Black(246), back), Faded(Black(246), back));
+		Pen::AddRectFilledMultiColor(g_pen, { at.x, shade }, { at.x + screen.x, solid }, Black(0), Black(0), Black(216), Black(216));
+		Pen::AddRectFilledMultiColor(g_pen, { at.x, solid }, { at.x + screen.x, y1 }, Black(216), Black(216), Black(246), Black(246));
 		const float folderY = y1 - 344.0f * k, stripY = std::round(y1 - 300.0f * k), stripH = std::round(140.0f * k), shapeY = y1 - 120.0f * k, keysY = y1 - 48.0f * k;
 		{
 			std::vector<Tab> tabs{ { Upper(T("window.all")), g_folder == "\1" } };
@@ -967,6 +958,11 @@ namespace pt::Hud
 			}
 		};
 		const bool browsing = g_row < 0 && !g_options;
+		{
+			// walking about, unless it's a name that's being typed
+			const auto held = [&](ImGuiKey a_key) { return !typing && !g_typed && IsKeyDown(a_key) ? 1.0f : 0.0f; };
+			walk::Set(held(ImGuiKey_D) - held(ImGuiKey_A), held(ImGuiKey_W) - held(ImGuiKey_S));
+		}
 		if (Pressed(ImGuiKey_LeftArrow, true) || (browsing && g_push[kLeft])) {
 			flip(-1);
 		}
@@ -1017,6 +1013,7 @@ namespace pt::Hud
 					{ "R", Upper(T("hud.down")), 3 },
 					{ "T", Upper(T("picture.turn")), 4 },
 					{ "F", Upper(T("hud.find")), 5 },
+					{ "WASD", Upper(T("hud.walk")), 0 },
 					{ Upper(T("hud.wheel")), Upper(T("picture.zoom")), 0 },
 					{ "O", Upper(T("hud.menu")), 7 },
 					{ Upper(T("hud.esc")), Upper(T("hud.exit")), 6 },

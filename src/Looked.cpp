@@ -21,7 +21,7 @@ namespace pt::looked
 				return nullptr;
 			}
 			static const REL::Relocation<std::uintptr_t> wanted{ RE::RTTI::BSTGlobalEvent__EventSource_PickRefStateChangedEvent_ };
-			const auto  base = REL::Module::GetSingleton()->base();
+			const auto  base = reinterpret_cast<std::uintptr_t>(::GetModuleHandleW(nullptr));
 			const auto& sinks = *reinterpret_cast<const RE::BSTArray<RE::BSTEventSink<Killed>*>*>(reinterpret_cast<std::uintptr_t>(&all->eventSourceSDMKiller) + 0x08);
 			for (auto* sink : sinks) {
 				const auto* table = sink ? *reinterpret_cast<const Locator* const* const*>(sink) : nullptr;

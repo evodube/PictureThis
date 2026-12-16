@@ -11,6 +11,7 @@
 #include "Sizes.h"
 #include "Tasks.h"
 #include "Text.h"
+#include "Walk.h"
 
 namespace pt::Ui
 {
@@ -32,13 +33,6 @@ namespace pt::Ui
 		std::atomic<DWORD>         g_pageAt{ 0 };       // ...and when that page was last drawn (closed halfway: not waiting any more)
 		std::atomic<bool>          g_fresh{ false };    // just opened
 
-		// the window's own (render thread)
-		char        g_search[128]{};
-		char        g_name[96]{};
-		std::string g_folder{ "\1" };  // "\1" = all
-		look::Shape g_shape{ look::Shape::kAny };  // ...and in it, only these
-		float       g_tile = 150.0f;
-
 		void OnGame(std::function<void()> a_fn) { tasks::Post(std::move(a_fn)); }
 
 		void Tell(const char* a_text) { RE::SendHUDMessage::ShowHUDMessage(a_text, nullptr, false, false); }
@@ -46,7 +40,6 @@ namespace pt::Ui
 		// (a translation's % must not be read as a format)
 		void Say(const char* a_text) { TextUnformatted(a_text); }
 		void Say(const std::string& a_text) { TextUnformatted(a_text.c_str()); }
-		void Dim(const char* a_text) { TextDisabled("%s", a_text); }
 		void Tip(const char* a_text)
 		{
 			if (IsItemHovered()) {
@@ -91,392 +84,14 @@ namespace pt::Ui
 			return changed;
 		}
 
-		// One picture: its thumbnail with the name under it. True when it's clicked.
-		bool Tile(const files::Picture& a_picture, bool a_now)
-		{
-			const float  name = GetTextLineHeight() + 6.0f;
-			const ImVec2 size{ g_tile, g_tile + name };
-			ImVec2       at{};
-			GetCursorScreenPos(&at);
-			const bool clicked = InvisibleButton("##tile", size);
-			if (!IsItemVisible()) {
-				return clicked;
-			}
-			const bool hot = IsItemHovered();
-			auto*      draw = GetWindowDrawList();
-			const auto box = ImVec2{ at.x + size.x, at.y + size.y };
-			ImDrawListManager::AddRectFilled(draw, at, box, hot ? IM_COL32(70, 78, 70, 255) : IM_COL32(32, 35, 33, 255), 4.0f, 0);
-			const auto thumb = Gallery::Get().Thumbnail(a_picture.path, static_cast<int>(std::ceil(g_tile - 10.0f)));
-			if (thumb.view && thumb.w > 0 && thumb.h > 0) {
-				const float  scale = (g_tile - 10.0f) / static_cast<float>(std::max(thumb.w, thumb.h));
-				const ImVec2 half{ thumb.w * scale * 0.5f, thumb.h * scale * 0.5f };
-				const ImVec2 mid{ at.x + g_tile * 0.5f, at.y + g_tile * 0.5f };
-				ImDrawListManager::AddImage(draw, thumb.view, { mid.x - half.x, mid.y - half.y }, { mid.x + half.x, mid.y + half.y }, { 0.0f, 0.0f },
-					{ 1.0f, 1.0f }, IM_COL32_WHITE);
-			} else if (thumb.failed) {
-				ImDrawListManager::AddText(draw, { at.x + 8.0f, at.y + g_tile * 0.45f }, IM_COL32(190, 120, 100, 255), T("window.unreadable"));
-			}
-			ImDrawListManager::PushClipRect(draw, { at.x + 6.0f, at.y + g_tile }, { box.x - 6.0f, box.y }, true);
-			ImDrawListManager::AddText(draw, { at.x + 6.0f, at.y + g_tile + 1.0f }, IM_COL32(225, 225, 215, 255), a_picture.name.c_str());
-			ImDrawListManager::PopClipRect(draw);
-			if (a_now) {
-				ImDrawListManager::AddRect(draw, at, box, IM_COL32(120, 220, 130, 255), 4.0f, 0, 3.0f);
-			}
-			if (hot) {
-				SetTooltip("%s", Narrow(a_picture.path).c_str());
-			}
-			return clicked;
-		}
-
-		// Moving the picture about on its canvas: the arrows here, and zooming in
-		void Position(const std::optional<Hung>& a_now, bool a_hung, const std::vector<files::Picture>* a_all, std::uint32_t a_target)
-		{
-			// is there anything to move, this way and that? (not known: there may be)
-			float across = 2.0f, down = 2.0f;
-			if (a_hung && a_all && g_aspect > 0.0f) {
-				const auto it = std::ranges::find(*a_all, a_now->picture, &files::Picture::path);
-				if (it != a_all->end() && it->aspect > 0.0f) {
-					bake::Cover(a_now->turn & 1 ? 1.0f / it->aspect : it->aspect, g_aspect, a_now->fit, a_now->nudge.zoom, across, down);
-				}
-			}
-			const bool sideways = a_hung && std::abs(across - 1.0f) > 0.004f, upright = a_hung && std::abs(down - 1.0f) > 0.004f;
-			struct Way
-			{
-				const char* id;
-				ImGuiDir    dir;
-				int         right, down;
-			};
-			static constexpr std::array<Way, 4> kWays{ {
-				{ "##left", ImGuiDir_Left, -1, 0 },
-				{ "##right", ImGuiDir_Right, 1, 0 },
-				{ "##up", ImGuiDir_Up, 0, -1 },
-				{ "##down", ImGuiDir_Down, 0, 1 },
-			} };
-			Say(T("picture.position"));
-			PushButtonRepeat(true);
-			for (const auto& way : kWays) {
-				const bool can = way.right ? sideways : upright;
-				SameLine();
-				BeginDisabled(!can);
-				const bool clicked = ArrowButton(way.id, way.dir);
-				EndDisabled();
-				if (IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-					SetTooltip("%s", T(can || !a_hung ? "picture.position.tip" : "picture.position.fits"));
-				}
-				if (can && clicked) {
-					constexpr int kStep = 5;
-					OnGame([a_target, r = way.right * kStep, d = way.down * kStep]() { Gallery::Get().Push(a_target, r, d); });
-				}
-			}
-			PopButtonRepeat();
-			BeginDisabled(!a_hung);
-			SameLine();
-			int zoom = a_hung ? a_now->nudge.zoom : 100;
-			SetNextItemWidth(Room().x * 0.35f);
-			if (SliderInt(T("picture.zoom"), &zoom, 100, bake::kMostZoom, "%d%%")) {
-				OnGame([a_target, zoom]() { Gallery::Get().Zoom(a_target, zoom); });
-			}
-			Tip(T("picture.zoom.tip"));
-			SameLine();
-			if (Button(T("picture.centre"))) {
-				OnGame([a_target]() { Gallery::Get().Centre(a_target); });
-			}
-			Tip(T("picture.centre.tip"));
-			EndDisabled();
-		}
-
-		void Pictures(const std::vector<files::Picture>& a_all, const std::optional<Hung>& a_now, std::uint32_t a_target, float a_bottom)
-		{
-			std::vector<std::string> folders;
-			for (const auto& p : a_all) {
-				if (std::ranges::find(folders, p.folder) == folders.end()) {
-					folders.push_back(p.folder);
-				}
-			}
-			const bool some = folders.size() > 1 || (folders.size() == 1 && !folders[0].empty());
-			using look::Shape;
-			static constexpr std::array<std::pair<Shape, const char*>, 3> kShapes{ {
-				{ Shape::kSquare, "window.square" },
-				{ Shape::kLandscape, "window.landscape" },
-				{ Shape::kPortrait, "window.portrait" },
-			} };
-			if (g_folder != "\1" && std::ranges::find(folders, g_folder) == folders.end()) {
-				g_folder = "\1";
-			}
-			std::array<int, 4> counts{};  // what's in the folder that's open, by shape
-			for (const auto& p : a_all) {
-				if (g_folder == "\1" || p.folder == g_folder) {
-					++counts[static_cast<std::size_t>(p.shape)];
-				}
-			}
-			if (g_shape != Shape::kAny && counts[static_cast<std::size_t>(g_shape)] == 0) {
-				g_shape = Shape::kAny;
-			}
-			if (BeginChild("##folders", { Room().x * 0.2f, -a_bottom }, ImGuiChildFlags_Border)) {
-				// a folder, and under the open one its pictures by shape
-				const auto line = [&](const std::string& a_folder, const char* a_name) {
-					PushID(a_folder.c_str());
-					const bool here = g_folder == a_folder;
-					if (Selectable(a_name, here && g_shape == Shape::kAny)) {
-						// another folder: what fits in there; the open one: all of it
-						g_shape = here ? Shape::kAny : g_fits.load();
-						g_folder = a_folder;
-					}
-					if (here) {
-						Indent();
-						for (const auto& [shape, name] : kShapes) {
-							if (const int n = counts[static_cast<std::size_t>(shape)]; n > 0) {
-								if (Selectable(std::format("{} ({})###{}", T(name), n, name).c_str(), g_shape == shape)) {
-									g_shape = shape;
-								}
-							}
-						}
-						Unindent();
-					}
-					PopID();
-				};
-				line("\1", T("window.all"));
-				if (some) {
-					for (const auto& f : folders) {
-						line(f, f.empty() ? T("window.top") : f.c_str());
-					}
-				}
-			}
-			EndChild();
-			SameLine();
-			if (BeginChild("##pictures", { 0.0f, -a_bottom }, ImGuiChildFlags_Border)) {
-				const auto                         find = LowerW(Widen(g_search));
-				std::vector<const files::Picture*> shown;
-				for (const auto& p : a_all) {
-					if ((g_folder == "\1" || p.folder == g_folder) && (g_shape == Shape::kAny || p.shape == g_shape) && (find.empty() || LowerW(p.path).find(find) != std::wstring::npos)) {
-						shown.push_back(&p);
-					}
-				}
-				if (g_shape == Shape::kAny) {
-					// by shape, the ones that fit this frame first (those it couldn't tell, last)
-					const auto place = [fits = g_fits.load()](const files::Picture* a_p) {
-						return a_p->shape == Shape::kAny ? 9 : a_p->shape == fits ? 0 : static_cast<int>(a_p->shape);
-					};
-					std::ranges::stable_sort(shown, {}, place);
-				}
-				if (shown.empty()) {
-					Dim(T("window.nomatch"));
-				}
-				constexpr float gap = 8.0f;
-				const int       across = std::max(1, static_cast<int>((Room().x + gap) / (g_tile + gap)));
-				const float     row = g_tile + GetTextLineHeight() + 6.0f + gap;
-				const int       rows = (static_cast<int>(shown.size()) + across - 1) / across;
-				const float     top = GetScrollY(), height = GetWindowHeight();
-				PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{ gap, gap });
-				// only the rows in view (a thousand pictures cost nothing): space for the rest
-				const int first = std::clamp(static_cast<int>(top / row) - 1, 0, std::max(0, rows - 1));
-				const int last = std::min(rows, static_cast<int>((top + height) / row) + 2);
-				if (first > 0) {
-					Dummy({ 1.0f, first * row - gap });
-				}
-				for (int r = first; r < last; ++r) {
-					for (int c = 0; c < across; ++c) {
-						const auto i = static_cast<std::size_t>(r * across + c);
-						if (i >= shown.size()) {
-							break;
-						}
-						if (c > 0) {
-							SameLine();
-						}
-						PushID(static_cast<int>(i));
-						if (Tile(*shown[i], a_now && a_now->picture == shown[i]->path)) {
-							OnGame([a_target, path = shown[i]->path]() { Gallery::Get().Hang(a_target, path); });
-						}
-						PopID();
-					}
-				}
-				if (last < rows) {
-					Dummy({ 1.0f, (rows - last) * row - gap });
-				}
-				PopStyleVar(1);
-			}
-			EndChild();
-		}
-
 		void __stdcall RenderWindow()
 		{
-			const auto target = g_target.load();
-			auto*      viewport = GetMainViewport();
-			if (!viewport || !g_window) {
+			if (!g_window) {
 				return;
 			}
-			const bool fresh = g_fresh.exchange(false);
-			if (Settings::Get().menu == 0) {
-				const auto [stays, typing] = Hud::Draw({ target, fresh, g_fits, g_aspect, g_framed, g_clean, g_size });
-				g_typing = typing;
-				if (!stays) {
-					g_typing = false;
-					g_window->IsOpen = false;
-				}
-				return;
-			}
-			SetNextWindowPos({ viewport->Pos.x + viewport->Size.x * 0.5f, viewport->Pos.y + viewport->Size.y * 0.5f }, ImGuiCond_Appearing, { 0.5f, 0.5f });
-			SetNextWindowSize({ viewport->Size.x * 0.6f, viewport->Size.y * 0.7f }, ImGuiCond_FirstUseEver);
-			g_tile = std::clamp(viewport->Size.y * 0.13f, 100.0f, 280.0f);
-			bool       open = true;
-			const auto title = std::string(T("window.title")) + "###PictureThis";
-			if (Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse)) {
-				auto&      gallery = Gallery::Get();
-				const auto now = gallery.On(target);
-				const auto all = gallery.Pictures();
-
-				const bool hung = now && !now->picture.empty();
-				if (hung) {
-					Say(F("window.now", { { "picture", Narrow(now->picture) } }));
-				} else {
-					Dim(T("window.blank"));
-				}
-				SetNextItemWidth(Room().x * 0.4f);
-				const auto rename = [](const std::string& a_name) {
-					// (cut between letters, never inside one)
-					auto n = std::min(a_name.size(), sizeof(g_name) - 1);
-					while (n < a_name.size() && n > 0 && (static_cast<unsigned char>(a_name[n]) & 0xC0) == 0x80) {
-						--n;
-					}
-					std::memcpy(g_name, a_name.data(), n);
-					g_name[n] = '\0';
-				};
-				if (fresh) {
-					g_search[0] = '\0';
-					g_shape = g_fits;  // the pictures that fit this one (the folder has none: all of it, see Pictures)
-					rename(now ? now->name : std::string());
-				}
-				InputTextWithHint("##search", T("window.search"), g_search, sizeof(g_search));
-				bool typing = IsItemActive();
-				SameLine();
-				if (Button(T("window.refresh"))) {
-					gallery.Refresh();
-					OnGame([]() { Gallery::Get().Retry(); });
-				}
-				if (all) {
-					SameLine();
-					Dim(all->size() == 1 ? T("window.count.one") : F("window.count.other", { { "n", std::to_string(all->size()) } }).c_str());
-				}
-
-				const float bottom = GetFrameHeightWithSpacing() * 5.0f + 6.0f;
-				if (!all || all->empty()) {
-					if (BeginChild("##none", { 0.0f, -bottom }, ImGuiChildFlags_Border)) {
-						if (all) {
-							SayWrapped(T("window.empty"));
-							SayWrapped(Narrow(files::ShownFolder().wstring()).c_str());
-						} else {
-							Dim(T("window.looking"));
-						}
-					}
-					EndChild();
-				} else {
-					Pictures(*all, now, target, bottom);
-				}
-
-				const auto call = [target]() { OnGame([target, name = std::string(g_name)]() { Gallery::Get().SetName(target, name); }); };
-				SetNextItemWidth(Room().x * 0.4f);
-				const bool renamed = InputTextWithHint(T("picture.name"), T("picture.name.hint"), g_name, sizeof(g_name));
-				typing |= IsItemActive();
-				g_typing = typing;
-				if (renamed || IsItemDeactivatedAfterEdit()) {
-					call();
-				}
-				Tip(T("picture.name.tip"));
-				SameLine();
-				BeginDisabled(!hung);
-				if (Button(T("picture.name.same"))) {
-					rename(Narrow(std::filesystem::path(now->picture).stem().wstring()));
-					call();
-				}
-				EndDisabled();
-
-				Say(T("picture.canvas"));
-				const bool white = now && now->cloth != Cloth::kBuilt ? now->cloth == Cloth::kWhite : g_clean.load();
-				for (const bool clean : { false, true }) {
-					SameLine();
-					if (RadioButton(T(clean ? "picture.canvas.clean" : "picture.canvas.dirty"), white == clean) && white != clean) {
-						OnGame([target, clean]() { Gallery::Get().SetCanvas(target, clean); });
-					}
-					Tip(T("picture.canvas.tip"));
-				}
-
-				const bool framed = g_framed;
-				BeginDisabled(!framed);
-				std::array<const char*, frames::kCount> finishes{};
-				for (std::size_t i = 0; i < finishes.size(); ++i) {
-					finishes[i] = T(frames::kFinishes[i].label);
-				}
-				int finish = now ? now->frame : 0;
-				SetNextItemWidth(Room().x * 0.25f);
-				if (Combo(T("picture.frame"), &finish, finishes.data(), static_cast<int>(finishes.size()))) {
-					OnGame([target, finish]() { Gallery::Get().SetFrame(target, finish); });
-				}
-				EndDisabled();
-				if (!framed) {
-					SameLine();
-					Dim(T("picture.frame.none"));
-				}
-
-				SameLine();
-				static int size = 0;  // (while it's being dragged)
-				static bool sizing = false;
-				if (!sizing) {
-					size = g_size;
-				}
-				BeginDisabled(size == 0);
-				const auto resize = [target](int a_size) {
-					OnGame([target, a_size]() { g_size = sizes::Change(RE::TESForm::GetFormByID<RE::TESObjectREFR>(target), a_size); });
-				};
-				int shown = size ? size : 100;
-				SetNextItemWidth(Room().x * 0.35f);
-				if (SliderInt(T("picture.size"), &shown, forms::kSmallest, forms::kBiggest, "%d%%")) {
-					size = std::clamp(shown, forms::kSmallest, forms::kBiggest);
-				}
-				sizing = IsItemActive();
-				typing |= sizing;  // (Ctrl + click: a number can be typed)
-				g_typing = typing;
-				if (IsItemDeactivatedAfterEdit()) {
-					resize(size);
-					g_size = size;
-				}
-				Tip(T("picture.size.tip"));
-				SameLine();
-				if (Button("100%")) {
-					resize(100);
-				}
-				EndDisabled();
-
-				Position(now, hung, all ? all.get() : nullptr, target);
-
-				BeginDisabled(!hung);
-				auto fit = hung ? now->fit : static_cast<bake::Fit>(Settings::Get().fit);
-				Say(T("picture.fit"));
-				SameLine();
-				if (FitButtons(fit)) {
-					OnGame([target, fit]() { Gallery::Get().Change(target, fit, 0); });
-				}
-				SameLine();
-				if (Button(T("picture.turn"))) {
-					OnGame([target]() { Gallery::Get().Change(target, std::nullopt, 1); });
-				}
-				Tip(T("picture.turn.tip"));
-				SameLine();
-				if (Button(T("picture.remove"))) {
-					OnGame([target]() { Gallery::Get().TakeDown(target); });
-				}
-				Tip(T("picture.remove.tip"));
-				EndDisabled();
-				SameLine();
-				if (Button(T("window.close")) || (!fresh && IsKeyPressed(ImGuiKey_Escape, false))) {
-					open = false;
-				}
-				if (!open && !fresh) {
-					call();  // (closed with the name still being typed)
-				}
-			}
-			End();
-			if (!open) {
-				g_typing = false;
+			const auto [stays, typing] = Hud::Draw({ g_target, g_fresh.exchange(false), g_fits, g_aspect, g_framed, g_clean, g_size });
+			g_typing = stays && typing;
+			if (!stays) {
 				g_window->IsOpen = false;
 			}
 		}
@@ -546,32 +161,12 @@ namespace pt::Ui
 				size = s.maxSize >= kSizes[i] ? i : size;
 			}
 			Separator();
-			Say(T("settings.menu"));
-			for (int i = 0; i < 2; ++i) {
-				SameLine();
-				if (RadioButton(T(i == 0 ? "settings.menu.hud" : "settings.menu.window"), s.menu == i)) {
-					s.menu = i;
-					changed = true;
-				}
-			}
-			BeginDisabled(s.menu != 0);
-			const auto half = [&](const char* a_title, int& a_size, int& a_back) {
-				Say(T(a_title));
-				PushID(a_title);
+			for (const auto& [name, at] : { std::pair{ "hud.top", &s.topSize }, std::pair{ "hud.bottom", &s.bottomSize } }) {
 				SetNextItemWidth(Room().x * 0.3f);
-				SliderInt(T("hud.size"), &a_size, kLeastMenu, kMostMenu, "%d%%");
+				SliderInt(T(name), at, kLeastMenu, kMostMenu, "%d%%");
 				changed |= IsItemDeactivatedAfterEdit();
-				a_size = std::clamp(a_size, kLeastMenu, kMostMenu);
-				SameLine();
-				SetNextItemWidth(Room().x * 0.5f);
-				SliderInt(T("hud.back"), &a_back, 0, 100, "%d%%");
-				changed |= IsItemDeactivatedAfterEdit();
-				a_back = std::clamp(a_back, 0, 100);
-				PopID();
-			};
-			half("hud.top", s.topSize, s.topBack);
-			half("hud.bottom", s.bottomSize, s.bottomBack);
-			EndDisabled();
+				*at = std::clamp(*at, kLeastMenu, kMostMenu);
+			}
 			Separator();
 			Say(T("settings.fit"));
 			SameLine();
@@ -703,6 +298,7 @@ namespace pt::Ui
 		if (!Gallery::Get().Pictures()) {
 			Gallery::Get().Refresh();
 		}
+		walk::Install();
 		g_fresh = true;
 		g_window->BlockUserInput = true;
 		g_window->IsOpen = true;
@@ -730,6 +326,7 @@ namespace pt::Ui
 		const bool open = g_window && g_window->IsOpen.load();
 		if (!open) {
 			g_typing = false;
+			walk::Set(0.0f, 0.0f);
 		}
 		static bool wasOpen = false;
 		if (std::exchange(wasOpen, open) && !open) {
@@ -764,10 +361,11 @@ namespace pt::Ui
 		// where the painting is, for the line round it
 		static DWORD             tracked = 0;
 		static std::atomic<bool> tracking{ false };
-		if (open && Settings::Get().menu == 0 && now - tracked >= 60 && !tracking.exchange(true)) {
+		if (open && now - tracked >= 60 && !tracking.exchange(true)) {
 			tracked = now;
 			OnGame([]() {
 				tracking = false;
+				walk::Apply();
 				Hud::Track(RE::TESForm::GetFormByID<RE::TESObjectREFR>(g_target));
 			});
 		}
