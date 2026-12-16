@@ -76,9 +76,9 @@ namespace pt::view
 		float       off = 0.25f;
 		for (int i = 0; drawn && i < 2; ++i) {
 			const auto  p = ByDrawn(*drawn, a_points[0], i == 1);
-			const float far = std::abs(p.x - now[0].x) + std::abs(p.y - now[0].y);
-			if (p.w > kNear && far < off) {
-				off = far;
+			const float apart = std::abs(p.x - now[0].x) + std::abs(p.y - now[0].y);
+			if (p.w > kNear && apart < off) {
+				off = apart;
 				way = i;
 			}
 		}
