@@ -538,11 +538,12 @@ namespace pt::Hud
 				const float aspect = a_shown[i]->aspect > 0.0f ? a_shown[i]->aspect : 1.0f;
 				at[i + 1] = at[i] + a_height * std::clamp(aspect, 0.55f, 2.0f) + gap;
 			}
-			// (when they all fit there's nothing more to see, but they can still be slid from one end to the other)
-			const float all = at.back() - gap, least = std::min(0.0f, all - view), most = std::max(0.0f, all - view);
+			// (where they come to rest: in the middle when they all fit. They can be moved a few pictures past that, and slide back)
+			const float all = at.back() - gap, least = std::min(0.0f, (all - view) * 0.5f), most = all > view ? all - view : least, give = a_height * 1.6f;
+			static float still = 0.0f;  // how long since they were last moved
 			static float last = -1.0f;
 			if (std::exchange(last, all) != all && all <= view) {
-				g_scroll = g_scrollTo = least * 0.5f;
+				g_scroll = g_scrollTo = least;
 			}
 			auto* io = GetIO();
 
@@ -571,16 +572,19 @@ namespace pt::Hud
 				was = mouse.x;
 			}
 			if (a_wheel && io && std::abs(io->MouseWheel) > 0.01f && std::abs(io->MouseWheel) < 50.0f) {
-				g_scrollTo -= io->MouseWheel * 330.0f * g_k;
+				g_scrollTo -= io->MouseWheel * (all > view ? 330.0f : 110.0f) * g_k;
+				still = 0.0f;
 			}
 			if (std::exchange(g_centre, false) && a_now >= 0 && all > view) {
 				const auto i = static_cast<std::size_t>(a_now);
 				g_scrollTo = (at[i] + at[i + 1] - gap) * 0.5f - view * 0.5f;
 			}
-			g_scrollTo = std::clamp(g_scrollTo, least, most);
 			const float step = io ? std::clamp(io->DeltaTime, 0.0f, 0.1f) : 0.016f;
+			still = held ? 0.0f : still + step;
+			const float past = still > 0.25f ? 0.0f : give;
+			g_scrollTo = std::clamp(g_scrollTo, least - past, most + past);
 			g_scroll += (g_scrollTo - g_scroll) * std::min(1.0f, step * 14.0f);
-			g_scroll = std::clamp(g_scroll, least, most);
+			g_scroll = std::clamp(g_scroll, least - give, most + give);
 
 			pulled &= held;
 			const float           start = a_x0 - g_scroll;
