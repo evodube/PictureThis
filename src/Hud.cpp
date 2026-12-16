@@ -12,6 +12,7 @@
 #include "Tasks.h"
 #include "Text.h"
 #include "Stroll.h"
+#include "View.h"
 
 namespace pt::Hud
 {
@@ -357,17 +358,31 @@ namespace pt::Hud
 				std::scoped_lock lock(g_lock);
 				corners = g_corners;
 			}
-			const auto* camera = corners ? RE::Main::WorldRootCamera() : nullptr;
-			if (!camera) {
+			const auto spots = corners ? view::Project(*corners) : std::nullopt;
+			// While the view's moving fast it's never quite in step with the picture (frame generation shows the world in
+			// between): it fades then, and is back as soon as you're still
+			static std::optional<std::array<RE::NiPoint3, 8>> before;
+			static view::Spot                                 last{};
+			static float                                      shown = 0.0f;
+			if (!spots) {
+				before.reset();
+				shown = 0.0f;
+				return;
+			}
+			const bool  same = before && (*before)[0].x == (*corners)[0].x && (*before)[0].y == (*corners)[0].y && (*before)[0].z == (*corners)[0].z;
+			const float moved = same ? std::hypot(((*spots)[0].x - last.x) * a_screen.x, ((*spots)[0].y - last.y) * a_screen.y) / g_k : 0.0f;
+			const auto* io = GetIO();
+			const float step = io ? std::clamp(io->DeltaTime, 0.0f, 0.1f) : 0.016f;
+			const float want = std::clamp(1.0f - (moved - 1.0f) / 2.0f, 0.0f, 1.0f);
+			shown = want < shown ? want : std::min(want, shown + step * 6.0f);
+			before = corners;
+			last = (*spots)[0];
+			if (shown <= 0.01f) {
 				return;
 			}
 			std::array<ImVec2, 8> on{};
 			for (std::size_t i = 0; i < on.size(); ++i) {
-				float x = 0.0f, y = 0.0f, z = 0.0f;
-				if (!camera->WorldPtToScreenPt3((*corners)[i], x, y, z, 1e-5f) || !(std::abs(x) < 6.0f) || !(std::abs(y) < 6.0f)) {
-					return;  // (behind you, or as good as)
-				}
-				on[i] = { a_at.x + x * a_screen.x, a_at.y + (1.0f - y) * a_screen.y };
+				on[i] = { a_at.x + (*spots)[i].x * a_screen.x, a_at.y + (*spots)[i].y * a_screen.y };
 			}
 			// the outermost of them, one after the other
 			std::ranges::sort(on, [](const ImVec2& a_a, const ImVec2& a_b) { return a_a.x != a_b.x ? a_a.x < a_b.x : a_a.y < a_b.y; });
@@ -387,8 +402,8 @@ namespace pt::Hud
 				round.pop_back();
 			}
 			const int n = static_cast<int>(round.size());
-			Pen::AddPolyline(g_pen, round.data(), n, Black(150), ImDrawFlags_Closed, 6.0f * g_k);
-			Pen::AddPolyline(g_pen, round.data(), n, g_main, ImDrawFlags_Closed, 2.5f * g_k);
+			Pen::AddPolyline(g_pen, round.data(), n, Black(static_cast<int>(150 * shown)), ImDrawFlags_Closed, 6.0f * g_k);
+			Pen::AddPolyline(g_pen, round.data(), n, (g_main & 0x00FFFFFF) | (static_cast<ImU32>(255 * shown) << 24), ImDrawFlags_Closed, 2.5f * g_k);
 		}
 
 		struct Choices
@@ -538,15 +553,17 @@ namespace pt::Hud
 				const float aspect = a_shown[i]->aspect > 0.0f ? a_shown[i]->aspect : 1.0f;
 				at[i + 1] = at[i] + a_height * std::clamp(aspect, 0.55f, 2.0f) + gap;
 			}
+			const auto* io = GetIO();
 			// (where they come to rest: in the middle when they all fit. They can be moved a few pictures past that, and slide back)
 			const float all = at.back() - gap, least = std::min(0.0f, (all - view) * 0.5f), most = all > view ? all - view : least, give = a_height * 1.6f;
-			static float still = 0.0f;  // how long since they were last moved
+			const float step = io ? std::clamp(io->DeltaTime, 0.0f, 0.1f) : 0.016f;
+			static float rate = 0.0f;       // how fast they're springing, a second
+			static bool  springs = false;   // they've been past the end: back with a bounce
 			static float last = -1.0f;
 			if (std::exchange(last, all) != all && all <= view) {
 				g_scroll = g_scrollTo = least;
+				springs = false;
 			}
-			auto* io = GetIO();
-
 			// taken hold of and pulled along; let go of in mid-pull, it rolls on a bit
 			static bool  held = false, pulled = false;
 			static float from = 0.0f, was = 0.0f, speed = 0.0f;
@@ -563,28 +580,51 @@ namespace pt::Hud
 				if (!IsMouseDown(0)) {
 					held = false;
 					let = pulled;
-					g_scrollTo -= pulled ? speed * 9.0f : 0.0f;
+					if (pulled) {
+						g_scrollTo -= speed * 9.0f;
+						springs = g_scrollTo < least || g_scrollTo > most;
+						rate = std::clamp(-speed / std::max(step, 0.002f), -2600.0f * g_k, 2600.0f * g_k);
+					}
 				} else if (pulled || std::abs(mouse.x - from) > 6.0f * g_k) {
 					pulled = true;
-					g_scrollTo = g_scroll = g_scroll - (mouse.x - was);
+					// (harder to pull the further past the end they are)
+					const float by = was - mouse.x, past = by < 0.0f ? least - g_scroll : g_scroll - most;
+					g_scrollTo = g_scroll = g_scroll + by * std::clamp(1.0f - past / give, 0.0f, 1.0f);
+					springs = false;
 					speed = speed * 0.6f + (mouse.x - was) * 0.4f;
 				}
 				was = mouse.x;
 			}
 			if (a_wheel && io && std::abs(io->MouseWheel) > 0.01f && std::abs(io->MouseWheel) < 50.0f) {
-				g_scrollTo -= io->MouseWheel * (all > view ? 330.0f : 110.0f) * g_k;
-				still = 0.0f;
+				g_scrollTo -= io->MouseWheel * 330.0f * g_k;
+				if (g_scrollTo < least - 1.0f || g_scrollTo > most + 1.0f) {
+					// nothing more that way: a push against the end
+					rate = (springs ? rate : 0.0f) + (g_scrollTo < least ? -2400.0f : 2400.0f) * g_k;
+					springs = true;
+				}
 			}
 			if (std::exchange(g_centre, false) && a_now >= 0 && all > view) {
 				const auto i = static_cast<std::size_t>(a_now);
 				g_scrollTo = (at[i] + at[i + 1] - gap) * 0.5f - view * 0.5f;
 			}
-			const float step = io ? std::clamp(io->DeltaTime, 0.0f, 0.1f) : 0.016f;
-			still = held ? 0.0f : still + step;
-			const float past = still > 0.25f ? 0.0f : give;
-			g_scrollTo = std::clamp(g_scrollTo, least - past, most + past);
-			g_scroll += (g_scrollTo - g_scroll) * std::min(1.0f, step * 14.0f);
-			g_scroll = std::clamp(g_scroll, least - give, most + give);
+			if (!(held && pulled)) {
+				g_scrollTo = std::clamp(g_scrollTo, least, most);
+				if (springs) {
+					constexpr float kStiff = 20.0f, kDamp = 0.42f;  // (how quick, and how soon it's done bouncing)
+					for (float left = step; left > 0.0f; left -= 0.004f) {
+						const float dt = std::min(left, 0.004f);
+						rate += (kStiff * kStiff * (g_scrollTo - g_scroll) - 2.0f * kDamp * kStiff * rate) * dt;
+						g_scroll += rate * dt;
+					}
+					springs = std::abs(rate) > 4.0f || std::abs(g_scrollTo - g_scroll) > 0.5f;
+				} else {
+					g_scroll += (g_scrollTo - g_scroll) * std::min(1.0f, step * 14.0f);
+				}
+			}
+			if (const float in = std::clamp(g_scroll, least - give, most + give); in != g_scroll) {
+				g_scroll = in;
+				rate = 0.0f;
+			}
 
 			pulled &= held;
 			const float           start = a_x0 - g_scroll;
