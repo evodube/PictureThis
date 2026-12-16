@@ -721,9 +721,16 @@ namespace pt::Hud
 			const ImU32 ink = mine ? g_ink : g_main;
 			Write(Upper(T("picture.name")), 24.0f, left + 18.0f * k, y + h * 0.5f, ink);
 			const float button = hung ? 52.0f * k : 8.0f * k;
-			Field("##name", T("picture.name.hint"), g_name, sizeof(g_name), left + 140.0f * k, y + h * 0.5f, x1 - button - left - 148.0f * k, ink, mine ? Black(150) : g_dim);
+			// (as it's typed. Esc only stops the typing: the framework would put back what was there before)
+			static std::array<char, sizeof(g_name)> typed{};
+			std::memcpy(typed.data(), g_name, sizeof(g_name));
+			bool changed = Field("##name", T("picture.name.hint"), g_name, sizeof(g_name), left + 140.0f * k, y + h * 0.5f, x1 - button - left - 148.0f * k, ink, mine ? Black(150) : g_dim);
 			typing |= IsItemActive();
-			if (IsItemDeactivatedAfterEdit()) {
+			if (changed && IsKeyPressed(ImGuiKey_Escape, false)) {
+				std::memcpy(g_name, typed.data(), sizeof(g_name));
+				changed = false;
+			}
+			if (changed || IsItemDeactivatedAfterEdit()) {
 				call();
 			}
 			if (hung) {

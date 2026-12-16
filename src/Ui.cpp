@@ -5,6 +5,7 @@
 #include "Gallery.h"
 #include "Hud.h"
 #include "Lang.h"
+#include "Looked.h"
 #include "MenuWatch.h"
 #include "Settings.h"
 #include "Sizes.h"
@@ -374,10 +375,10 @@ namespace pt::Ui
 
 				const auto call = [target]() { OnGame([target, name = std::string(g_name)]() { Gallery::Get().SetName(target, name); }); };
 				SetNextItemWidth(Room().x * 0.4f);
-				InputTextWithHint(T("picture.name"), T("picture.name.hint"), g_name, sizeof(g_name));
+				const bool renamed = InputTextWithHint(T("picture.name"), T("picture.name.hint"), g_name, sizeof(g_name));
 				typing |= IsItemActive();
 				g_typing = typing;
-				if (IsItemDeactivatedAfterEdit()) {
+				if (renamed || IsItemDeactivatedAfterEdit()) {
 					call();
 				}
 				Tip(T("picture.name.tip"));
@@ -729,6 +730,10 @@ namespace pt::Ui
 		const bool open = g_window && g_window->IsOpen.load();
 		if (!open) {
 			g_typing = false;
+		}
+		static bool wasOpen = false;
+		if (std::exchange(wasOpen, open) && !open) {
+			OnGame([]() { looked::Changed(); });  // (the name of what's in front of you may be new)
 		}
 		if (g_binding && ::GetTickCount() - g_pageAt > 500) {
 			g_binding = false;

@@ -1,6 +1,7 @@
 #include "Gallery.h"
 
 #include "Forms.h"
+#include "Looked.h"
 
 #include "Lang.h"
 #include "Settings.h"
@@ -430,13 +431,13 @@ namespace pt
 			}
 			++_edits;
 		}
-		log::info("{:08X}: called '{}'", a_ref, a_name);
 		if (a_name.empty() && had) {
 			auto*      base = ref->GetObjectReference();
 			const auto own = base ? std::string(RE::TESFullName::GetFullName(*base)) : std::string();
 			Call(ref, own.c_str());
 		}
 		Update();
+		looked::Changed();
 	}
 
 	float Gallery::Aspect(std::uint32_t a_ref)
