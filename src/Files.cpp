@@ -353,7 +353,7 @@ namespace pt::files
 	}
 
 	bool Make(const std::wstring& a_picture, float a_aspect, bake::Fit a_fit, int a_turn, bool a_sideways, int a_size, const bake::Nudge& a_nudge,
-		bake::Texture& a_out, std::string& a_error)
+		bool a_white, bake::Texture& a_out, std::string& a_error)
 	{
 		const auto      path = Locate(a_picture);
 		std::error_code ec;
@@ -367,6 +367,9 @@ namespace pt::files
 			static_cast<int>(a_fit), a_turn, a_sideways ? 1 : 0, a_size);
 		if (a_nudge != bake::Nudge{}) {  // (the others keep the names they had)
 			key += std::format("|{}|{}|{}", a_nudge.x, a_nudge.y, a_nudge.zoom);
+		}
+		if (a_white) {
+			key += "|white";
 		}
 		const auto cached = CacheFolder().empty() ? fs::path() : CacheFolder() / std::format(L"{:016x}.ptc", bake::Hash(key));
 
@@ -393,7 +396,7 @@ namespace pt::files
 				g_held = img;
 			}
 		}
-		a_out = bake::Make(std::move(img), a_aspect, a_fit, a_turn, a_sideways, a_size, a_nudge);
+		a_out = bake::Make(std::move(img), a_aspect, a_fit, a_turn, a_sideways, a_size, a_nudge, a_white);
 		if (keep && !cached.empty()) {
 			data = bake::Pack(a_out);
 			auto part = cached;

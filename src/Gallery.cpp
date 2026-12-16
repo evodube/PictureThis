@@ -44,9 +44,12 @@ namespace pt
 
 		std::string KeyOf(const Hung& a_hung, const canvas::Found& a_found)
 		{
-			return std::format("{}|{}|{}|{:.3f}|{}|{}|{}|{}|{}|{}", Narrow(LowerW(a_hung.picture)), static_cast<int>(a_hung.fit), a_hung.turn,
+			if (a_hung.picture.empty()) {
+				return std::format("white|{}", a_found.srgb ? 1 : 0);  // (one does for them all)
+			}
+			return std::format("{}|{}|{}|{:.3f}|{}|{}|{}|{}|{}|{}|{}", Narrow(LowerW(a_hung.picture)), static_cast<int>(a_hung.fit), a_hung.turn,
 				a_found.shape.aspect, a_found.shape.sideways ? 1 : 0, a_found.srgb ? 1 : 0, a_hung.nudge.x, a_hung.nudge.y, a_hung.nudge.zoom,
-				bake::PixelsFor(a_found.shape.units, Settings::Get().maxSize));
+				bake::PixelsFor(a_found.shape.units, Settings::Get().maxSize), a_hung.white ? 1 : 0);
 		}
 	}
 
@@ -114,7 +117,7 @@ namespace pt
 				Call(ref, h.name.c_str());
 			}
 			auto& l = live->second;
-			if (!h.picture.empty()) {
+			if (!h.picture.empty() || h.white) {
 				Step(l.canvas, ref, h, l);
 			}
 			if (h.frame) {
@@ -326,6 +329,35 @@ namespace pt
 		Update();
 	}
 
+	void Gallery::SetCanvas(std::uint32_t a_ref, bool a_white)
+	{
+		auto* ref = RefOf(a_ref);
+		if (!ref || !canvas::IsPainting(ref)) {
+			return;
+		}
+		log::info("{:08X}: {} canvas", a_ref, a_white ? "white" : "the game's");
+		bool bare = false;
+		{
+			std::scoped_lock lock(_lock);
+			auto&            h = _hung[a_ref];
+			h.white = a_white;
+			h.base = BaseOf(ref);
+			bare = h.picture.empty();
+			if (h.Nothing()) {
+				_hung.erase(a_ref);
+			}
+			++_edits;
+		}
+		if (!bare) {
+			Renew(a_ref, [](Hung&) {});
+			return;
+		}
+		if (auto it = _live.find(a_ref); it != _live.end()) {
+			Clear(it->second.canvas);
+		}
+		Update();
+	}
+
 	void Gallery::SetName(std::uint32_t a_ref, std::string a_name)
 	{
 		auto* ref = RefOf(a_ref);
@@ -508,10 +540,19 @@ namespace pt
 					return;  // (not wanted any more: another nudge came after it)
 				}
 			}
+			if (hung.picture.empty()) {
+				auto             plain = bake::White();
+				std::scoped_lock lock2(_lock);
+				if (auto& slot = _slots[free]; slot.made == made && slot.state == State::kMaking) {
+					slot.state = State::kMade;
+					slot.pixels = std::move(plain);
+				}
+				return;
+			}
 			bake::Texture tex;
 			std::string   error;
 			const auto    picture = files::Follow(hung.picture);
-			const bool    ok = !picture.empty() && files::Make(picture, shape.aspect, hung.fit, hung.turn, shape.sideways, size, hung.nudge, tex, error);
+			const bool    ok = !picture.empty() && files::Make(picture, shape.aspect, hung.fit, hung.turn, shape.sideways, size, hung.nudge, hung.white, tex, error);
 			bool          tell = false;
 			{
 				std::scoped_lock lock2(_lock);
@@ -570,7 +611,7 @@ namespace pt
 	void Gallery::Save(const F4SE::SerializationInterface* a_intfc)
 	{
 		std::scoped_lock lock(_lock);
-		if (!a_intfc->OpenRecord(kRecord, 4)) {
+		if (!a_intfc->OpenRecord(kRecord, 5)) {
 			return;
 		}
 		a_intfc->WriteRecordData(static_cast<std::uint32_t>(_hung.size()));
@@ -592,6 +633,7 @@ namespace pt
 			a_intfc->WriteRecordData(h.nudge.x);  // (since version 4)
 			a_intfc->WriteRecordData(h.nudge.y);
 			a_intfc->WriteRecordData(h.nudge.zoom);
+			a_intfc->WriteRecordData(static_cast<std::uint8_t>(h.white));  // (since version 5)
 		}
 		log::info("saved {} pictures", _hung.size());
 	}
@@ -601,7 +643,7 @@ namespace pt
 		std::map<std::uint32_t, Hung> read;
 		std::uint32_t                 type = 0, version = 0, length = 0;
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
-			if (type != kRecord || version < 1 || version > 4) {
+			if (type != kRecord || version < 1 || version > 5) {
 				continue;
 			}
 			std::uint32_t count = 0;
@@ -637,13 +679,17 @@ namespace pt
 					}
 					nudge.zoom = std::clamp<std::uint16_t>(nudge.zoom, 100, bake::kMostZoom);
 				}
+				std::uint8_t white = 0;
+				if (version > 4 && a_intfc->ReadRecordData(white) != sizeof(white)) {
+					break;
+				}
 				const auto now = a_intfc->ResolveFormID(id);
 				const auto nowBase = a_intfc->ResolveFormID(base);
 				if (frame >= frames::kCount) {
 					frame = 0;
 				}
-				if (now && nowBase && (frame || !name.empty() || !called.empty())) {
-					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), frame, *nowBase, std::move(called), nudge };
+				if (now && nowBase && (frame || !name.empty() || !called.empty() || white)) {
+					read[*now] = { Widen(name), static_cast<bake::Fit>(std::min<std::uint8_t>(fit, 2)), static_cast<std::uint8_t>(turn & 3), frame, *nowBase, std::move(called), nudge, white != 0 };
 				}
 			}
 		}

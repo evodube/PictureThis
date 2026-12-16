@@ -96,6 +96,17 @@ int main()
 	CHECK(bake::PixelsFor(17, 2048) == 512 && bake::PixelsFor(50, 2048) == 1280 && bake::PixelsFor(94, 2048) == 2048 && bake::PixelsFor(497, 2048) == 2048);
 	CHECK(bake::PixelsFor(17, 1024) == 512 && bake::PixelsFor(50, 1024) == 768 && bake::PixelsFor(94, 1024) == 1024 && bake::PixelsFor(17, 512) == 512);
 
+	// a white canvas: bare, round a picture, and through one
+	{
+		const auto round = bake::Place(Corners(400, 100), 100, 100, Fit::kWhole, {}, true);
+		CHECK(round.px[(3 * 100 + 50) * 4] == 246 && round.px[(3 * 100 + 50) * 4 + 2] == 244);
+		const auto moved = bake::Place(Corners(400, 100), 100, 100, Fit::kWhole, Nudge{ 0, -100, 100 }, true);
+		CHECK(moved.px[(60 * 100 + 10) * 4] == 246);
+		const auto white = bake::White();
+		CHECK(white.w == 64 && white.h == 64 && white.mips > 1);
+		CHECK(white.data.size() > 8 && white.data[0] == 0xBE && white.data[1] == 0xF7);  // (565)
+	}
+
 	// see-through parts show canvas
 	auto clear = Corners(8, 8);
 	for (std::size_t i = 3; i < clear.px.size(); i += 4) clear.px[i] = 0;

@@ -13,7 +13,7 @@ namespace pt
 {
 	struct Hung
 	{
-		std::wstring picture;    // empty: only its frame or its name's been changed
+		std::wstring picture;    // empty: only its frame, canvas or name's been changed
 		bake::Fit    fit{ bake::Fit::kFill };
 		std::uint8_t turn{ 0 };   // quarter turns clockwise
 		std::uint8_t frame{ 0 };  // its finish: a place in frames::kFinishes
@@ -21,7 +21,9 @@ namespace pt
 		std::string   name{};     // what the player calls it. Empty: what it's called in the build menu
 		bake::Nudge   nudge{};    // where on the canvas the picture is
 
-		[[nodiscard]] bool Nothing() const { return picture.empty() && !frame && name.empty(); }
+		bool          white{ false };  // a white canvas, not the game's: bare, or wherever it shows round the picture or through it
+
+		[[nodiscard]] bool Nothing() const { return picture.empty() && !frame && name.empty() && !white; }
 	};
 
 	class Gallery
@@ -38,6 +40,7 @@ namespace pt
 		void Centre(std::uint32_t a_ref);                         // ...and not zoomed
 		void TakeDown(std::uint32_t a_ref);
 		void SetFrame(std::uint32_t a_ref, int a_finish);
+		void SetCanvas(std::uint32_t a_ref, bool a_white);
 		void SetName(std::uint32_t a_ref, std::string a_name);
 		[[nodiscard]] float Aspect(std::uint32_t a_ref);   // its canvas, width / height (0: can't tell)
 		[[nodiscard]] bool HasFrame(std::uint32_t a_ref);  // one that can have another finish

@@ -387,6 +387,12 @@ namespace pt::Ui
 					call();
 				}
 				EndDisabled();
+				SameLine();
+				bool white = now && now->white;
+				if (Checkbox(T("picture.white"), &white)) {
+					OnGame([target, white]() { Gallery::Get().SetCanvas(target, white); });
+				}
+				Tip(T("picture.white.tip"));
 
 				const bool framed = g_framed;
 				BeginDisabled(!framed);

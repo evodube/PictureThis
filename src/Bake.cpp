@@ -18,7 +18,7 @@ namespace pt::bake
 {
 	namespace
 	{
-		constexpr std::uint8_t  kCanvas[3]{ 226, 218, 200 };  // plain canvas
+		constexpr std::uint8_t  kCanvas[2][3]{ { 226, 218, 200 }, { 246, 246, 244 } };  // plain canvas, and a white one
 		constexpr std::uint32_t kMagic = 0x31435450;          // "PTC1"
 
 		std::size_t At(const Image& a_img, int a_x, int a_y) { return (static_cast<std::size_t>(a_y) * a_img.w + a_x) * 4; }
@@ -49,11 +49,11 @@ namespace pt::bake
 
 		// the a_cw x a_ch area at (a_cx, a_cy) of a_src, drawn a_w x a_h
 		// a picture with bare canvas round it
-		Image OnCanvas(const Image& a_pic, int a_w, int a_h, int a_x, int a_y)
+		Image OnCanvas(const Image& a_pic, int a_w, int a_h, int a_x, int a_y, bool a_white)
 		{
 			auto out = Blank(a_w, a_h);
 			for (std::size_t i = 0; i < out.px.size(); i += 4) {
-				std::memcpy(&out.px[i], kCanvas, 3);
+				std::memcpy(&out.px[i], kCanvas[a_white], 3);
 				out.px[i + 3] = 255;
 			}
 			for (int y = 0; y < a_pic.h; ++y) {
@@ -95,13 +95,13 @@ namespace pt::bake
 		int Blocks(int a_size) { return std::max(1, (a_size + 3) / 4); }
 	}
 
-	void Flatten(Image& a_img)
+	void Flatten(Image& a_img, bool a_white)
 	{
 		for (std::size_t i = 0; i + 3 < a_img.px.size(); i += 4) {
 			const int a = a_img.px[i + 3];
 			if (a < 255) {
 				for (int k = 0; k < 3; ++k) {
-					a_img.px[i + k] = static_cast<std::uint8_t>((a_img.px[i + k] * a + kCanvas[k] * (255 - a) + 127) / 255);
+					a_img.px[i + k] = static_cast<std::uint8_t>((a_img.px[i + k] * a + kCanvas[a_white][k] * (255 - a) + 127) / 255);
 				}
 				a_img.px[i + 3] = 255;
 			}
@@ -190,7 +190,7 @@ namespace pt::bake
 		}
 	}
 
-	Image Place(Image a_img, int a_w, int a_h, Fit a_fit, const Nudge& a_nudge)
+	Image Place(Image a_img, int a_w, int a_h, Fit a_fit, const Nudge& a_nudge, bool a_white)
 	{
 		const float sw = static_cast<float>(a_img.w), sh = static_cast<float>(a_img.h);
 		const float aspect = static_cast<float>(a_w) / a_h;
@@ -199,7 +199,7 @@ namespace pt::bake
 			Cover(sw / sh, aspect, a_fit, a_nudge.zoom, across, down);
 			const auto x = Along(a_w, sw, across, a_nudge.x), y = Along(a_h, sh, down, a_nudge.y);
 			auto       pic = Sample(std::move(a_img), x.from, y.from, x.part, y.part, x.size, y.size);
-			return x.size == a_w && y.size == a_h ? pic : OnCanvas(pic, a_w, a_h, x.at, y.at);
+			return x.size == a_w && y.size == a_h ? pic : OnCanvas(pic, a_w, a_h, x.at, y.at, a_white);
 		}
 		if (a_fit == Fit::kStretch) {
 			return Sample(std::move(a_img), 0.0f, 0.0f, sw, sh, a_w, a_h);
@@ -213,7 +213,7 @@ namespace pt::bake
 		const int  pw = wider ? a_w : std::clamp(static_cast<int>(std::lround(a_h * sw / sh)), 1, a_w);
 		const int  ph = wider ? std::clamp(static_cast<int>(std::lround(a_w * sh / sw)), 1, a_h) : a_h;
 		const auto pic = Sample(std::move(a_img), 0.0f, 0.0f, sw, sh, pw, ph);
-		return OnCanvas(pic, a_w, a_h, (a_w - pw) / 2, (a_h - ph) / 2);
+		return OnCanvas(pic, a_w, a_h, (a_w - pw) / 2, (a_h - ph) / 2, a_white);
 	}
 
 	Texture Compress(Image a_img)
@@ -241,13 +241,18 @@ namespace pt::bake
 		return out;
 	}
 
-	Texture Make(Image a_img, float a_aspect, Fit a_fit, int a_quarters, bool a_sideways, int a_long, const Nudge& a_nudge)
+	Texture White()
 	{
-		Flatten(a_img);
+		return Make(Blank(64, 64), 1.0f, Fit::kFill, 0, false, 64, {}, true);  // (see-through: white shows)
+	}
+
+	Texture Make(Image a_img, float a_aspect, Fit a_fit, int a_quarters, bool a_sideways, int a_long, const Nudge& a_nudge, bool a_white)
+	{
+		Flatten(a_img, a_white);
 		a_img = Turn(std::move(a_img), a_quarters);
 		int w = 0, h = 0;
 		CanvasSize(a_img.w, a_img.h, a_aspect, a_fit, a_long, w, h);
-		a_img = Place(std::move(a_img), w, h, a_fit, a_nudge);
+		a_img = Place(std::move(a_img), w, h, a_fit, a_nudge, a_white);
 		if (a_sideways) {
 			a_img = Transpose(a_img);
 		}

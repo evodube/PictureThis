@@ -40,6 +40,8 @@
   "picture.name.hint": "as in the build menu",
   "picture.name.tip": "What it says when you look at this one. Empty: its name in the build menu.",
   "picture.name.same": "Use the picture's name",
+  "picture.white": "White canvas",
+  "picture.white.tip": "Clean white instead of the game's old canvas: with no picture on it, and wherever it shows around a picture or through it.",
   "picture.frame": "Frame",
   "picture.frame.none": "No other finishes for this one.",
   "picture.frame.built": "As built",

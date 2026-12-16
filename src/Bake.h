@@ -46,7 +46,7 @@ namespace pt::bake
 	};
 
 	// pictures with see-through parts: the blank canvas's colour behind them
-	void Flatten(Image& a_img);
+	void Flatten(Image& a_img, bool a_white = false);
 
 	// a_quarters quarter turns clockwise
 	[[nodiscard]] Image Turn(Image a_img, int a_quarters);
@@ -62,12 +62,15 @@ namespace pt::bake
 	// size of a museum frame or bigger, fewer on a smaller one (not under 512: the small ones are looked at from close by)
 	[[nodiscard]] int PixelsFor(float a_units, int a_most);
 
-	[[nodiscard]] Image Place(Image a_img, int a_w, int a_h, Fit a_fit, const Nudge& a_nudge = {});
+	[[nodiscard]] Image Place(Image a_img, int a_w, int a_h, Fit a_fit, const Nudge& a_nudge = {}, bool a_white = false);
 
 	[[nodiscard]] Texture Compress(Image a_img);
 
 	// The lot. a_aspect: the canvas's width / height as someone looking at it sees it. a_sideways: see Transpose.
-	[[nodiscard]] Texture Make(Image a_img, float a_aspect, Fit a_fit, int a_quarters, bool a_sideways, int a_long, const Nudge& a_nudge = {});
+	[[nodiscard]] Texture Make(Image a_img, float a_aspect, Fit a_fit, int a_quarters, bool a_sideways, int a_long, const Nudge& a_nudge = {}, bool a_white = false);
+
+	// A canvas with nothing on it but white
+	[[nodiscard]] Texture White();
 
 	// A finished .dds (DXT1 with its mips): the frames' finishes. False if it's anything else.
 	[[nodiscard]] bool ReadDds(const std::vector<std::uint8_t>& a_bytes, Texture& a_tex);

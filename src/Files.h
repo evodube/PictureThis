@@ -32,7 +32,7 @@ namespace pt::files
 
 	// The finished texture for a picture on a canvas: from the cache, or made (and cached)
 	[[nodiscard]] bool Make(const std::wstring& a_picture, float a_aspect, bake::Fit a_fit, int a_turn, bool a_sideways, int a_size,
-		const bake::Nudge& a_nudge, bake::Texture& a_out, std::string& a_error);
+		const bake::Nudge& a_nudge, bool a_white, bake::Texture& a_out, std::string& a_error);
 
 	// (Make keeps the picture it read last, for when it's being moved about: not needed for now)
 	void PutAway();
