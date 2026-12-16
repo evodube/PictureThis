@@ -39,6 +39,7 @@ namespace pt::Hud
 
 		// ---- this frame's
 		ImDrawList* g_pen = nullptr;
+		bool        g_padOn = false;  // the controller's what was used last
 		float       g_k = 1.0f;  // pixels to a unit of the layout, which is 1080 high
 		ImU32       g_main = 0, g_soft = 0, g_dim = 0, g_plate = 0, g_ink = 0;
 
@@ -157,6 +158,25 @@ namespace pt::Hud
 			Pen::AddPolyline(g_pen, points.data(), 3, a_colour, 0, t);
 		}
 
+		// the cursor as the game's menus have it: an arrow in the HUD's colour. Not while it's the controller that's used.
+		// (The game's own is drawn with its menus, which are all under this one.)
+		void Cursor()
+		{
+			SetMouseCursor(ImGuiMouseCursor_None);
+			ImVec2 at{};
+			GetMousePos(&at);
+			if (g_padOn || at.x < -10000.0f) {
+				return;
+			}
+			const float s = 26.0f * g_k;
+			const auto  point = [&](float a_x, float a_y) { return ImVec2{ at.x + a_x * s, at.y + a_y * s }; };
+			const ImVec2 tip = point(0.0f, 0.0f), low = point(0.28f, 1.0f), notch = point(0.45f, 0.45f), side = point(1.0f, 0.28f);
+			Pen::AddTriangleFilled(g_pen, tip, notch, low, g_main);
+			Pen::AddTriangleFilled(g_pen, tip, side, notch, g_main);
+			const std::array<ImVec2, 4> edge{ tip, side, notch, low };
+			Pen::AddPolyline(g_pen, edge.data(), 4, Black(255), ImDrawFlags_Closed, 2.0f * g_k);
+		}
+
 		// something to click: where it is, whether the mouse is on it
 		bool Hit(const char* a_id, float a_x0, float a_y0, float a_x1, float a_y1, bool* a_hot = nullptr)
 		{
@@ -190,7 +210,6 @@ namespace pt::Hud
 		std::array<bool, kButtons>          g_ready{};  // let go of since the menu opened
 		std::array<std::uint64_t, kButtons> g_again{};  // held: when it counts next
 		float                               g_rx = 0.0f, g_ry = 0.0f;
-		bool                                g_padOn = false;  // it's what was used last
 		int                                 g_row = -1;       // the line of the panel it's on; -1: the pictures
 		int                                 g_line = 0;       // the one being drawn
 
@@ -1082,6 +1101,8 @@ namespace pt::Hud
 		if (!open && std::string_view(g_name) != (now ? std::string_view(now->name) : std::string_view())) {
 			OnGame([target, name = std::string(g_name)]() { Gallery::Get().SetName(target, name); });  // (closed with the name still being typed)
 		}
+		k = g_k = base;
+		Cursor();
 		g_typed = typing;
 		SetCursorScreenPos(at);
 		Dummy({ 1.0f, 1.0f });
