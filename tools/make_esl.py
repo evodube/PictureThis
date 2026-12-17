@@ -49,6 +49,10 @@ POSTERS, LIT, PHOTOS, SIGNS, WIDE_DIRTY, CANVASES = 0x910, 0x911, 0x912, 0x913, 
 
 WOOD, STEEL, CLOTH, COPPER, GLASS = 0x0001FAC2, 0x0001FABD, 0x001223C7, 0x0001FA9C, 0x0001FAA4
 CAN_BE_POWERED, POWER_CONNECTION = 0x0003037E, 0x00054BA4
+# Placement settings (actor values) for what's too big to stand clear of everything: the game's own are on its raider tents
+# and windmill (the first) and its shack walls (the second). They're the engine's own forms, not records in Fallout4.esm.
+IGNORE_SIMPLE_INTERSECTIONS, ITEM_OVERLAP = 0x34D, 0x337
+LARGE = {"BillboardSmall1", "BillboardSmall2", "GiantPainting1", "GiantPainting2", "GiantPaintingTorn"}
 LIT_COST = [(STEEL, 2), (CLOTH, 1), (COPPER, 1), (GLASS, 1)]  # as Contraptions'
 
 # (menu, name, model, bounds, what it costs, keywords), in form ID order: new ones go at the end, and one that's
@@ -210,6 +214,8 @@ def more_edid(m):
 def more_blank(i, m):
     _, name, model, bounds, _, keywords = m
     words = sub(b"KSIZ", u32(len(keywords))) + sub(b"KWDA", u32(*keywords)) if keywords else b""
+    if model in LARGE:
+        words += sub(b"PRPS", struct.pack("<IfIf", IGNORE_SIMPLE_INTERSECTIONS, 1.0, ITEM_OVERLAP, 32.0))
     return record(b"ACTI", OWN | MORE_ACTI + i, sub(b"EDID", zs("PictureThisBlank_" + more_edid(m))) + sub(b"OBND", struct.pack("<6h", *bounds))
                   + sub(b"PTRN", u32(preview(bounds[3]) if theirs(m) else OWN | MORE_TRNS + i)) + sub(b"FULL", zs(name))
                   + (sub(b"MODL", zs(model)) + sub(b"MODS", u32(OWN | WHITE_CANVAS)) if theirs(m) else sub(b"MODL", zs(f"PictureThis\\{model}.nif"))) + words

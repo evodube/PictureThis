@@ -37,6 +37,10 @@ for m, obnd in own.items():  # our models: the bounds are right, and the canvas 
         assert behind >= 0.95 * (obnd[3] - obnd[0]) * (obnd[5] - obnd[2]), (m, behind)
 assert {struct.unpack("<I", r[1]["CNAM"])[0] for r in cobj} == set(acti)
 assert all(R[k][0] == "KYWD" for r in cobj for k, in struct.iter_unpack("<I", r[1]["FNAM"])) and all(0x1000800 <= f < 0x1001000 for f in R)
+# the large ones, and only those, have the game's settings for what can't stand clear of everything
+large = {f for f, r in acti.items() if "PRPS" in r[1]}
+assert {acti[f][1]["MODL"][12:-5].decode() for f in large} == {"BillboardSmall1", "BillboardSmall2", "GiantPainting1", "GiantPainting2", "GiantPaintingTorn"}
+assert all(list(struct.iter_unpack("<If", acti[f][1]["PRPS"])) == [(0x34D, 1.0), (0x337, 32.0)] for f in large)
 if len(sys.argv) > 2:  # every model is one of the game's, with the game's bounds
     V = {}
     for r in pickle.load(open(sys.argv[2], "rb")).values():
