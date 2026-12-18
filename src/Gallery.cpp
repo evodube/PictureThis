@@ -87,19 +87,24 @@ namespace pt
 		const auto& hung = _now;
 		std::vector<std::uint32_t> gone;
 		auto*                      player = RE::PlayerCharacter::GetSingleton();
+		const auto*                ui = RE::UI::GetSingleton();
+		const bool                 workshop = ui && ui->GetMenuOpen(RE::WorkshopMenu::MENU_NAME);
 		for (const auto& [id, h] : hung) {
 			auto* ref = RefOf(id);
 			auto  live = _live.find(id);
-			// scrapped, stored, or its ID given to something else (a painting in a place that isn't loaded has no ref here
-			// either: that one's kept)
-			// (one that was here a moment ago, you still by it, and isn't any more: scrapped too)
+			// scrapped, stored, or its ID given to something else. One that has no ref at all is kept: that's a painting in a
+			// place that isn't loaded, or is still loading as you come back to it. Only in the workshop, by it, with the
+			// place loaded round you, does one that was there a moment ago and isn't any more count as scrapped.
 			const auto was = _where.find(id);
 			if (ref ? ref->IsDeleted() || (h.base && BaseOf(ref) != h.base) :
-					  was != _where.end() && player && player->GetPosition().GetDistance(was->second) < 2500.0f) {
+					  workshop && was != _where.end() && player && player->GetPosition().GetDistance(was->second) < 2500.0f) {
 				gone.push_back(id);
 				continue;
 			}
 			if (!ref || !ref->Get3D() || ref->IsDisabled()) {
+				if (!workshop) {
+					_where.erase(id);  // (only one seen here a moment ago counts)
+				}
 				if (live != _live.end()) {
 					Drop(live);
 				}
